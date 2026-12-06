@@ -16,8 +16,11 @@ import numpy as np
 import torch
 from gymnasium import Env
 from highway_env.envs.common.abstract import AbstractEnv
+from highway_env.envs.common.observation import KinematicObservation
+from highway_env.envs.highway_env import HighwayEnv
 from torch.utils.data import DataLoader
 
+from hwil._dagger_road import optimize_relabel_road
 from hwil.config import Config, git_provenance, resolve_data_root
 from hwil.data import (
     EVAL_SEED_START,
@@ -62,8 +65,8 @@ def clone_environment(env: Env) -> AbstractEnv:
     return clone
 
 
-def expert_label(env: Env, prediction_steps: int = 10) -> ExpertLabel:
-    """Evaluate IDM/MOBIL from the current live state on an independent clone."""
+def expert_label(env: Env, prediction_steps: int = 10, *, optimize: bool = True) -> ExpertLabel:
+    """Evaluate IDM/MOBIL on a clone; use optimize=False for upstream road queries."""
     if prediction_steps < 1:
         raise ValueError("prediction_steps must be positive")
     if env.unwrapped.vehicle.crashed:
@@ -74,6 +77,14 @@ def expert_label(env: Env, prediction_steps: int = 10) -> ExpertLabel:
     expert = install_idm_ego(clone)
     expert.impact = original.impact
     expert.MIN_SPEED, expert.MAX_SPEED = original.MIN_SPEED, original.MAX_SPEED
+    fast_road = optimize and type(clone) is HighwayEnv and optimize_relabel_road(clone.road)
+    # Sorted Kinematics only builds observations. Other observers can consume
+    # the simulator RNG, so keep the complete env.step() for those environments.
+    advance_physics_only = (
+        fast_road
+        and type(clone.observation_type) is KinematicObservation
+        and clone.observation_type.order == "sorted"
+    )
     future = np.empty((prediction_steps, 6), dtype=np.float32)
     initial_action = None
     step_expert = expert.step
@@ -91,7 +102,11 @@ def expert_label(env: Env, prediction_steps: int = 10) -> ExpertLabel:
     expert.step = capture_first_step
     valid = True
     for index in range(prediction_steps):
-        clone.step(None)
+        if advance_physics_only:
+            clone.time += 1 / clone.config["policy_frequency"]
+            clone._simulate(None)
+        else:
+            clone.step(None)
         if index == 0:
             del expert.step
         future[index] = (*expert.position, expert.heading, expert.speed, *expert.velocity)
@@ -101,13 +116,13 @@ def expert_label(env: Env, prediction_steps: int = 10) -> ExpertLabel:
     return ExpertLabel(future, initial_action, valid)
 
 
-def expert_relabel(env: Env, prediction_steps: int = 10) -> np.ndarray:
+def expert_relabel(env: Env, prediction_steps: int = 10, *, optimize: bool = True) -> np.ndarray:
     """Return world-frame expert ego states for t+1 through t+N.
 
     Use expert_label to also obtain the first command and check whether the
     expert branch completed the horizon without a collision.
     """
-    return expert_label(env, prediction_steps).future
+    return expert_label(env, prediction_steps, optimize=optimize).future
 
 
 def beta_schedule(iteration: int, beta0: float, decay: float) -> float:
