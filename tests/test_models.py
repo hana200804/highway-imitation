@@ -47,6 +47,32 @@ def test_policy_output_shape_and_masked_neighbors(policy, batch):
     torch.testing.assert_close(policy(changed), original, rtol=0, atol=0)
 
 
+@torch.inference_mode()
+def test_language_trims_only_batch_wide_trailing_padding(batch):
+    model = CausalTransformerPolicy(
+        history_frames=5,
+        prediction_steps=10,
+        neighbor_hidden_dim=8,
+        d_model=16,
+        nhead=4,
+        num_layers=2,
+        dim_feedforward=32,
+        dropout=0.0,
+        language=True,
+        instruction_vocab_size=8,
+        instruction_max_length=6,
+    ).eval()
+    ids = torch.tensor([[0, 0, 0, 0, 0, 0], [5, 0, 4, 0, 0, 0], [2, 3, 0, 0, 0, 0]])
+    mask = ids != 0
+    embedded = model.instruction_embedding(ids) + model.instruction_position(torch.arange(6))
+    full = model(batch, prefix_tokens=embedded, prefix_mask=mask)
+    compact = model({**batch, "instr_tokens": ids, "instr_mask": mask})
+    torch.testing.assert_close(compact, full, atol=1e-6, rtol=1e-6)
+    empty = model({**batch, "instr_tokens": ids, "instr_mask": torch.zeros_like(mask)})
+    no_prefix = model.waypoint_head(model.encode_history(batch)[:, -1]).reshape(3, 10, 2)
+    assert torch.equal(empty, no_prefix)
+
+
 @torch.no_grad()
 def test_policy_history_dependence(policy, batch):
     if isinstance(policy, CausalTransformerPolicy):

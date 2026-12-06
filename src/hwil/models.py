@@ -132,9 +132,16 @@ class CausalTransformerPolicy(nn.Module):
             if prefix_mask is not None:
                 raise ValueError("prefix_mask requires prefix_tokens")
             ids = batch["instr_tokens"]
-            positions = torch.arange(ids.size(1), device=ids.device)
-            prefix_tokens = self.instruction_embedding(ids) + self.instruction_position(positions)
-            prefix_mask = batch["instr_mask"]
+            mask = batch["instr_mask"]
+            occupied = mask.any(dim=0).nonzero(as_tuple=True)[0]
+            if occupied.numel():
+                # Batch-wide trailing padding cannot change any frame's attention.
+                length = int(occupied[-1]) + 1
+                positions = torch.arange(length, device=ids.device)
+                prefix_tokens = self.instruction_embedding(
+                    ids[:, :length]
+                ) + self.instruction_position(positions)
+                prefix_mask = mask[:, :length]
         hidden = self.encode_history(batch, prefix_tokens=prefix_tokens, prefix_mask=prefix_mask)
         predictions = self.waypoint_head(hidden[:, -1])
         return predictions.unflatten(-1, (self.prediction_steps, _WAYPOINT_COORDINATES))
