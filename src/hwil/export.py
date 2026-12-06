@@ -68,8 +68,10 @@ def _trace_policy(model: nn.Module, config: Config, path: Path) -> str:
     try:
         with torch.inference_mode():
             traced = torch.jit.trace(model, (batch,), check_inputs=[(padded,), (empty,)])
+            for sample in (batch, padded, empty):
+                torch.testing.assert_close(traced(sample), model(sample))
             traced.save(str(path))
-    except (RuntimeError, TypeError) as exc:
+    except (torch.jit.TracingCheckError, AssertionError, RuntimeError, TypeError) as exc:
         LOGGER.warning("TorchScript trace unavailable: %s", exc)
         path.unlink(missing_ok=True)
         return "unavailable"

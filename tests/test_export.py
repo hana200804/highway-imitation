@@ -207,6 +207,22 @@ def test_manifest_hashes_tokenizer_and_torchscript(packaged, episode, tmp_path):
         Predictor(new_manifest.parent)
 
 
+def test_untraceable_export_keeps_eager_release(packaged, tmp_path, monkeypatch):
+    checkpoint, _, _ = packaged
+    out = tmp_path / "release"
+    export_release(checkpoint, out)
+    assert (out / "model.torchscript.pt").is_file()
+
+    def fail_trace(*args, **kwargs):
+        raise torch.jit.TracingCheckError("simulated trace mismatch", None)
+
+    monkeypatch.setattr("hwil.export.torch.jit.trace", fail_trace)
+    export_release(checkpoint, out)
+    predictor = Predictor(out)
+    assert predictor.manifest["torchscript"] == "unavailable"
+    assert not (out / "model.torchscript.pt").exists()
+
+
 @pytest.mark.filterwarnings("ignore:torch.ao.quantization is deprecated:DeprecationWarning")
 def test_quantized_predictor_loads_and_runs(packaged, episode, tmp_path):
     checkpoint, _, _ = packaged
