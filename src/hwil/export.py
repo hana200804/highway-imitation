@@ -108,7 +108,11 @@ def export_release(
     quantize: bool = False,
     controller_config: str | Path = DEFAULT_CONTROLLER_CONFIG,
 ) -> Path:
-    """Export a CPU policy with controller and safety settings and return its manifest path."""
+    """Publish a CPU policy in a new or empty directory and return its manifest path."""
+    output = Path(out_dir)
+    if output.is_symlink() or (output.exists() and (not output.is_dir() or any(output.iterdir()))):
+        raise FileExistsError(f"Release output must be a new or empty directory: {output}")
+
     checkpoint_path = Path(checkpoint)
     model, payload = load_checkpoint(checkpoint_path)
     config = {
@@ -134,10 +138,10 @@ def export_release(
     if quantize:
         model = _dynamic_quantize(model)
 
-    output = Path(out_dir)
-    output.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=output) as temp_dir:
-        staging = Path(temp_dir)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent, prefix=".hwil-release-") as temp_dir:
+        staging = Path(temp_dir) / "release"
+        staging.mkdir()
         torch.save(model.state_dict(), staging / "model.pt")
         (staging / "config.yaml").write_text(
             yaml.safe_dump(config, sort_keys=False), encoding="utf-8"
@@ -169,11 +173,14 @@ def export_release(
             json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
         )
 
-        for name in hashes:
-            (staging / name).replace(output / name)
-        if torchscript == "unavailable":
-            (output / _SCRIPT_FILE).unlink(missing_ok=True)
-        return (staging / "manifest.json").replace(output / "manifest.json")
+        # Windows cannot rename onto an empty directory. rmdir also protects any
+        # populated directory published by another process while we were staging.
+        try:
+            output.rmdir()
+        except FileNotFoundError:
+            pass
+        staging.rename(output)
+    return output / "manifest.json"
 
 
 def _load_release(directory: Path) -> tuple[nn.Module, Config, Normalizer, Config, Config]:

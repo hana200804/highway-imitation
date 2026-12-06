@@ -9,7 +9,7 @@ from hwil.export import DEFAULT_CONTROLLER_CONFIG, export_release
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True, help="Path to the checkpoint")
-    parser.add_argument("--out", type=Path, required=True, help="Output release directory")
+    parser.add_argument("--out", type=Path, required=True, help="New or empty release directory")
     parser.add_argument(
         "--controller-config",
         type=Path,

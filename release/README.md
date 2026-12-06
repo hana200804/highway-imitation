@@ -1,11 +1,11 @@
 # Gói suy luận trên CPU
 
-Tạo gói từ checkpoint Phase 4 trong môi trường Python của dự án. Đặt `HWIL_DATA_ROOT` đến nơi lưu checkpoint và dữ liệu v1. Ví dụ sau ghi bản Transformer seed 0 vào thư mục này.
+Tạo gói từ checkpoint Phase 4 trong môi trường Python của dự án. Đặt `HWIL_DATA_ROOT` đến nơi lưu checkpoint và dữ liệu v1. Chọn thư mục xuất mới hoặc trống cho mỗi lần tạo gói. Ví dụ sau ghi bản Transformer seed 0 vào `release/transformer-fp32`.
 
 ```sh
 .venv/bin/python scripts/export_release.py \
   --checkpoint "$HWIL_DATA_ROOT/runs/transformer/seed0/best.pt" \
-  --out release/
+  --out release/transformer-fp32
 ```
 
 | Tệp | Nội dung |
@@ -18,7 +18,7 @@ Tạo gói từ checkpoint Phase 4 trong môi trường Python của dự án. �
 | `tokenizer.json` | Bản sao tokenizer nếu checkpoint có sẵn. Các gói Phase 4 dùng tệp giữ chỗ `{"available": false}`. |
 | `manifest.json` | Kiến trúc, số tham số gốc, phiên bản dữ liệu và hợp đồng vào/ra, mã commit huấn luyện, thời điểm tạo gói và băm SHA-256 của từng tệp trong gói. |
 
-Dùng `from hwil.export import Predictor` rồi khởi tạo `Predictor("release")`. Phương thức `predict` nhận lịch sử thô và trả waypoint theo hệ tọa độ xe chủ khi SafetyLayer chấp nhận. Yêu cầu bị từ chối trả lý do và lệnh dự phòng. Thêm `return_command=True` để nhận cả lệnh actuator và action chuẩn hóa cho môi trường. [Hợp đồng vào/ra](../docs/io-contract.md)
+Dùng `from hwil.export import Predictor` rồi khởi tạo `Predictor("release/transformer-fp32")`. Phương thức `predict` nhận lịch sử thô và trả waypoint theo hệ tọa độ xe chủ khi SafetyLayer chấp nhận. Yêu cầu bị từ chối trả lý do và lệnh dự phòng. Thêm `return_command=True` để nhận cả lệnh actuator và action chuẩn hóa cho môi trường. [Hợp đồng vào/ra](../docs/io-contract.md)
 
 ## Tái tạo phép đo v1
 

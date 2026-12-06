@@ -358,8 +358,7 @@ def test_manifest_hashes_tokenizer_and_torchscript(packaged, episode, tmp_path):
 def test_untraceable_export_keeps_eager_release(packaged, tmp_path, monkeypatch):
     checkpoint, _, _ = packaged
     out = tmp_path / "release"
-    export_release(checkpoint, out)
-    assert (out / "model.torchscript.pt").is_file()
+    out.mkdir()
 
     def fail_trace(*args, **kwargs):
         raise torch.jit.TracingCheckError("simulated trace mismatch", None)
@@ -369,6 +368,35 @@ def test_untraceable_export_keeps_eager_release(packaged, tmp_path, monkeypatch)
     predictor = Predictor(out)
     assert predictor.manifest["torchscript"] == "unavailable"
     assert not (out / "model.torchscript.pt").exists()
+
+
+def test_export_refuses_to_overwrite_an_existing_release(packaged):
+    checkpoint, release, _ = packaged
+    original = {path.name: path.read_bytes() for path in release.iterdir()}
+
+    with pytest.raises(FileExistsError, match="new or empty directory"):
+        export_release(checkpoint, release)
+
+    assert {path.name: path.read_bytes() for path in release.iterdir()} == original
+    Predictor(release)
+
+
+def test_interrupted_publish_leaves_no_partial_release(packaged, tmp_path, monkeypatch):
+    checkpoint, _, _ = packaged
+    out = tmp_path / "interrupted"
+
+    def fail_publish(staging, target):
+        assert target == out
+        assert not target.exists()
+        Predictor(staging)
+        raise OSError("simulated publish failure")
+
+    monkeypatch.setattr(Path, "rename", fail_publish)
+    with pytest.raises(OSError, match="simulated publish failure"):
+        export_release(checkpoint, out)
+
+    assert not out.exists()
+    assert not list(tmp_path.iterdir())
 
 
 def test_loads_existing_v1_release_with_safety_defaults(packaged, episode, tmp_path):
