@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=78"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hwil"
+version = "0.1.0"
+description = "Language-conditioned imitation learning for simulated highway driving"
+requires-python = ">=3.12"
+dependencies = [
+    "gymnasium==1.4.0",
+    "highway-env==1.12.2",
+    "numpy==2.5.5",
+    "torch==2.10.0+cpu",
+    "pyyaml==6.0.4",
+    "matplotlib==3.11.2",
+    "pandas==3.1.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+    "ruff==0.17.6",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--strict-markers"
+markers = ["smoke: quick integration checks against the installed simulator"]
