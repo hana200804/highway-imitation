@@ -1,0 +1,13 @@
+extends: ../configs/base.yaml
+env:
+  config:
+    duration: 10
+    vehicles_count: 4
+    offroad_terminal: true
+data:
+  version: v1
+  seed_start: 0
+  episodes: 12
+  neighbors: 8
+  min_frames: 15
+  workers: 1

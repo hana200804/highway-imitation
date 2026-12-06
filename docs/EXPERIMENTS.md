@@ -219,3 +219,55 @@ Lượt DAgger chạy trên Windows 11 và CPU Intel Core i5-11400H. Các hàng 
 | **Lệnh chạy** | `scripts/eval_language.py --section closed` theo cấu hình tái lập. Lượt đầu giữ seed `100000`–`100049`, lượt sau hoàn tất seed `100050`–`100099`, rồi gộp bằng `scripts/report_language.py --closed-tail`. [Lệnh đầy đủ](language.md#huấn-luyện-và-đánh-giá-phase-7b) |
 | **Kết quả** | 400 episode và 5 tình huống thử từ chối trong 1.326,78 s tính từ lúc bắt đầu phần đầu tới lúc hoàn tất phần sau. Theo thứ tự lệnh đúng, lệnh ngẫu nhiên, prefix rỗng và đối chứng Phase 4, tỷ lệ tuân thủ là 32%, 31%, 24%, 21% và tỷ lệ va chạm là 9%, 12%, 9%, 11%. Cả năm lệnh thử không hợp lệ đều bị từ chối và thay bằng `KEEP_LANE`. [Bảng theo lớp](../results/language_v1.md#closed-loop) |
 | **Kết luận** | Trên nhóm thao tác, lệnh đúng và ngẫu nhiên cùng đạt 12/80. Lệnh đúng có 4/15 lượt sang làn trái và 8/20 lượt giảm tốc thành công. Sang làn phải và tăng tốc đều đạt 0. Một checkpoint và cửa sổ phản hồi 2 s giới hạn phạm vi diễn giải kết quả. |
+
+### EXP-14 — Độ trễ suy luận và lượng tử hóa động trên CPU
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-06 |
+| **Giả thuyết** | Một luồng có thể giảm độ trễ đuôi ở batch 1. Lượng tử hóa động qint8 có thể giảm thời gian chạy mô hình với mức thay đổi ADE nhỏ. |
+| **Config** | MLP và Transformer seed 0 từ Phase 4, checkpoint huấn luyện tại commit `b1e8199`. Bộ đo tại commit `938a68d`. i5-11400H, PyTorch 2.10.0+cpu, 1 và 6 luồng, batch 1, 100 lượt làm nóng, 1.000 lượt đo cho mỗi cấu hình và phép đo. Bản qint8 lượng tử hóa lớp tuyến tính, với các lớp bên trong encoder Transformer giữ ở fp32. |
+| **Phiên bản dữ liệu** | `v1`, 5.304 cửa sổ test thuộc 39 episode từ phân chia EXP-03. Đo thời gian với một cửa sổ phát lại. |
+| **Lệnh chạy** | Tạo bốn gói với `scripts/export_release.py` rồi chạy `scripts/bench_latency.py` với các đường dẫn `--release`. [Lệnh đầy đủ](../release/README.md#tái-tạo-phép-đo-v1) |
+| **Kết quả** | Với fp32 và 1 luồng, p95 của `predict` là 0,918 ms cho MLP và 1,599 ms cho Transformer. Với 6 luồng mặc định, các giá trị này là 1,573 ms và 11,121 ms. ADE test từ fp32 sang qint8 tăng từ 0,176051 lên 0,249139 m cho MLP và từ 0,145830 lên 0,233916 m cho Transformer. [Bảng p50/p95/p99](../results/latency_v1.md) · [CSV](../results/latency_v1.csv) |
+| **Kết luận** | Ưu tiên fp32 với 1 luồng trên máy đo. Ở 1 luồng, qint8 tăng cả độ trễ p95 và ADE của hai mô hình. Với 6 luồng, qint8 giảm p95 toàn bộ `predict` của Transformer trong lượt này, nhưng p95 của riêng forward và ADE tăng. |
+
+Lượt lặp lại cho cùng ADE ở cả bốn gói. Độ trễ tuyệt đối thay đổi đáng kể giữa hai lượt. P95 của `predict` fp32 ở 1 luồng là 1,133 ms cho MLP và 2,882 ms cho Transformer trong lượt hai. Ở 6 luồng, các giá trị tương ứng là 5,386 và 34,596 ms. Bảng Markdown và CSV lưu số liệu của lượt đầu.
+
+### EXP-15 — Đo bổ sung Phase 8C với SafetyLayer và controller
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-07 |
+| **Giả thuyết** | Có thể đo độ trễ của toàn bộ đường suy luận đến action cho một lịch sử được SafetyLayer chấp nhận. |
+| **Config** | Transformer fp32 seed 0 từ EXP-14, `configs/controller.yaml`, Windows, một luồng, batch 1, 100 lượt làm nóng và 1.000 lượt đo. |
+| **Phiên bản dữ liệu** | `v1`. ADE dùng 5.304 cửa sổ test. Độ trễ đo lặp lại trên lịch sử được chấp nhận đầu tiên trong tập test. |
+| **Lệnh chạy** | `scripts/bench_latency.py --threads 1 --return-command` với gói Transformer fp32. [Lệnh đầy đủ](../release/README.md#tái-tạo-phép-đo-v1) |
+| **Kết quả** | Lượt thử đầu dừng với `INFEASIBLE_ACCEL` tại lịch sử đầu tiên. Lượt sau đo trên lịch sử được chấp nhận đầu tiên, với p50/p95 của `predict` là 3,56095 / 10,753215 ms. Lệnh đo mất 19,33 s. Các tiến trình Python chạy sẵn dùng khoảng 105,67 s CPU giữa hai lần đọc bộ đếm tải. [Kết quả và tải máy](../results/latency_v1.md) |
+| **Kết luận** | Đã đo đường suy luận đến action với tải nền thực tế. Cần đo cùng hệ điều hành, tải nền và lịch sử để tách chi phí riêng của SafetyLayer và controller. |
+
+### EXP-16 — Phát lại các tình huống thất bại closed-loop
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-07 |
+| **Giả thuyết** | Phát lại cùng seed và checkpoint của Phase 5 sẽ tái hiện hai vụ va chạm của Transformer và tình huống MLP dừng do phanh dự phòng. Quỹ đạo Expert từ cùng trạng thái giúp đối chiếu các waypoint. |
+| **Config** | `configs/eval_closed_loop.yaml` tại commit `26718f5`. GIF ghi 5 khung mỗi giây, với 1 khung cho mỗi bước được chọn. |
+| **Phiên bản dữ liệu** | Checkpoint và thống kê chuẩn hóa từ v1, như EXP-06 và EXP-07. |
+| **Lệnh chạy** | Bốn lệnh `scripts/render_episode.py` trong [hướng dẫn tạo GIF](../results/gifs/README.md#tạo-lại-gif). |
+| **Kết quả** | Transformer va chạm ở bước 15 và 131 trong hai tập normal. MLP chạy đủ 150 bước trong dense, đi 229,40 m và kích hoạt phanh dự phòng 135 lần. Expert chạy đủ 150 bước trên cùng seed normal với ca tông đuôi và đi 664,11 m. [Bốn đoạn phát lại](../results/gifs/README.md) |
+| **Kết luận** | Bộ lọc waypoint chấp nhận các dự đoán ở cả hai vụ va chạm. Tập MLP cho thấy số lần phanh đáng kể đi kèm mất khả năng tiến về phía trước dù xe tránh được va chạm. |
+
+Bốn GIF có tổng dung lượng 1.153.068 byte. Trong lượt xuất trên Windows, thời gian phát lại và ghi ảnh cho từng GIF theo thứ tự các lệnh là 33,39 s, 88,15 s, 81,30 s và 52,20 s. Các lượt chạy tuần tự với một luồng PyTorch.
+
+### EXP-17 — Độ trễ của hai gói fp32 v1.0
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-07 |
+| **Giả thuyết** | Có thể đo batch 1 từ quan sát đến action cho cả hai gói cuối trên CPU một luồng. |
+| **Config** | Intel Core i5-11400H, Windows 11 build 26300, PyTorch 2.10.0+cpu, một luồng, batch 1, 100 lượt làm nóng và 1.000 lượt đo mỗi gói. Bản ngôn ngữ dùng prefix rỗng. Hai checkpoint seed 0 lấy từ Phase 4 và lượt huấn luyện chính Phase 7. |
+| **Phiên bản dữ liệu** | `v1`, 5.304 cửa sổ test mỗi gói. Cửa sổ đo độ trễ là lịch sử đầu tiên qua SafetyLayer của từng gói. |
+| **Lệnh chạy** | `scripts/bench_latency.py --threads 1 --warmup 100 --calls 1000 --return-command` với hai gói fp32. [Các lệnh đầy đủ](../release/README.md#tạo-và-đo-hai-gói-v10) |
+| **Kết quả** | p50 / p95 của `predict` là 1,162 / 1,982 ms cho BC và 1,237 / 2,062 ms cho gói ngôn ngữ. Lệnh mất 8,17 s, với CPU toàn máy 21% trước và 43% sau lệnh. [Bảng và CSV](../results/latency_v1.md#đo-lại-hai-gói-phát-hành-v10) |
+| **Kết luận** | Cả hai hàng bao gồm SafetyLayer và controller. Khung phát lại khác nhau giữa hai gói và phép đo prefix rỗng bỏ qua kiểm tra câu lệnh, nên số đo chỉ mô tả các đường chạy đã đo. |

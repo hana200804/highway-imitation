@@ -1,137 +1,199 @@
 # Language-Conditioned Imitation Learning for Highway Driving: from Behavior Cloning to DAgger
 
-![CI](https://github.com/hana200804/highway-imitation/actions/workflows/ci.yml/badge.svg)
+[![CI](https://github.com/hana200804/highway-imitation/actions/workflows/ci.yml/badge.svg)](https://github.com/hana200804/highway-imitation/actions/workflows/ci.yml)
+[![Mở trong Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hana200804/highway-imitation/blob/v1.0/notebooks/demo_colab.ipynb)
 
-Dự án xây dựng chính sách lái xe tự hành có điều kiện ngôn ngữ (*language-conditioned driving policy*) trên môi trường mô phỏng `highway-env`, đi trọn vẹn quy trình kỹ thuật từ thu thập dữ liệu chuyên gia, huấn luyện **Behavior Cloning** (`MLP` một khung hình so với `Causal Transformer` đa khung hình), tích hợp bộ điều khiển và tầng an toàn trong vòng lặp đóng (*closed-loop*), khắc phục lệch phân phối bằng **DAgger**, đến điều khiển theo câu lệnh ngôn ngữ và đóng gói suy luận trên CPU. Toàn bộ dự án ưu tiên tính tái lập nghiêm ngặt, kiểm thử chống rò rỉ dữ liệu (*data leakage*) và báo cáo trung thực số liệu thực nghiệm thực tế.
+Dự án xây dựng chính sách lái xe **có điều kiện theo ngôn ngữ** trên `highway-env`. Từ lịch sử động học có cấu trúc của xe chủ và xe lân cận, mô hình dự đoán waypoint để bộ điều khiển lái trong mô phỏng. Quy trình đi từ dữ liệu chuyên gia IDM/MOBIL đến Behavior Cloning, DAgger, Transformer có prefix ngôn ngữ và gói suy luận CPU. Hệ thống dùng trạng thái số của bộ mô phỏng. Một hệ VLA đầy đủ còn cần đầu vào thị giác, chẳng hạn ảnh camera. [Hướng dẫn Colab](notebooks/README.md)
 
-## Bài toán
-
-Tại mỗi bước thời gian trên đường cao tốc nhiều làn, chính sách nhận vào lịch sử $K = 5$ khung hình quá khứ (trạng thái xe chủ thể và các phương tiện lân cận) cùng một câu lệnh điều khiển ngôn ngữ tùy chọn (như giữ làn, chuyển làn trái/phải, tăng tốc hoặc giảm tốc), sau đó dự đoán quỹ đạo gồm $N = 10$ `waypoint` tương lai trong hệ quy chiếu gắn với xe chủ thể (`ego frame`).
-
-Quỹ đạo `waypoint` đầu ra không truyền thẳng xuống môi trường mà đi qua **tầng an toàn** (*safety layer*) để kiểm tra tính hợp lệ vật lý, loại bỏ giá trị `NaN` hoặc quan sát quá cũ (*stale observation*) và kích hoạt phanh nhẹ dự phòng (*fallback*) khi cần, trước khi bộ điều khiển `pure-pursuit` / `PID` chuyển đổi thành lệnh cơ cấu chấp hành `(acceleration, steering)`. Hệ thống được đánh giá ở cả hai chế độ:
-
-- **Open-loop:** sai số khoảng cách trung bình `ADE` (*Average Displacement Error*) và sai số điểm cuối `FDE` (*Final Displacement Error*) trên tập kiểm tra độc lập theo từng `episode`.
-- **Closed-loop:** tỷ lệ va chạm, quãng đường di chuyển, vận tốc trung bình, độ giật (`jerk`), tỷ lệ lệch làn, số lần kích hoạt `fallback`, tỷ lệ tuân thủ lệnh ngôn ngữ và độ trễ suy luận (`p50`/`p95`, `observation age`), bao gồm cả kịch bản lệch phân phối (*distribution shift*) với mật độ giao thông cao hơn lúc huấn luyện.
-
-## Phạm vi trung thực
-
-Dự án được thiết kế như một bài thực hành kỹ thuật chuẩn mực cho vị trí **Machine Learning Engineer – E2E Driving & VLA**, đồng thời nêu rõ ranh giới thực tế của hệ thống:
-
-- **Là chính sách điều kiện hóa ngôn ngữ (*language-conditioned policy*), KHÔNG phải mô hình VLA hoàn chỉnh:** hệ thống không xử lý ảnh camera hay đám mây điểm LiDAR thực tế (*no real vision*), mà sử dụng quan sát trạng thái động học có cấu trúc từ bộ mô phỏng.
-- **Môi trường mô phỏng 2D:** toàn bộ quá trình thu thập dữ liệu và đánh giá diễn ra trên `highway-env` (`gymnasium`), không huấn luyện trên dữ liệu xe thật ngoài đời thực.
-- **Chuyên gia quy tắc (`IDM`/`MOBIL`):** dữ liệu mẫu được sinh từ bộ điều khiển quy tắc tích hợp sẵn của `highway-env` (Intelligent Driver Model & MOBIL), không phải dữ liệu lái của con người.
-- **Ngôn ngữ có cấu trúc:** câu lệnh thuộc 5 nhóm hành vi lái cơ bản kèm các câu diễn đạt tiếng Anh đa dạng, được mã hóa bằng bộ tách từ mức từ (*word-level tokenizer*) kết hợp kiểm tra từ chối lệnh không hợp lệ, không sử dụng LLM sinh tự do.
-- **Tối ưu cho CPU cục bộ:** toàn bộ quy trình huấn luyện, kiểm thử và đo độ trễ được thiết kế để chạy gọn, tái lập hoàn toàn trên CPU mà không phụ thuộc cụm GPU lớn.
-
-## Kiến trúc hệ thống
+## Luồng xử lý
 
 ```mermaid
 flowchart LR
-    Obs["Quan sát K=5 frames"] --> TokNorm["Tokenizer / Normalizer"]
-    Instr["Lệnh ngôn ngữ (tùy chọn)"] --> TokNorm
-    TokNorm --> Policy["Causal Transformer"]
-    Policy --> Waypoints["N=10 Waypoints (ego frame)"]
-    Waypoints --> Safety["Safety Layer"]
-    Safety --> Controller["Pure-Pursuit / PID Controller"]
-    Controller --> Action["Điều khiển (accel, steering)"]
-    Action --> Env["Môi trường highway-env"]
-    Env -.-> Obs
+    Obs["5 khung trạng thái"] --> Norm["Hệ tọa độ xe chủ và chuẩn hóa"]
+    Text["Chỉ dẫn và trạng thái làn"] --> Check["Kiểm tra chỉ dẫn và tách từ"]
+    Norm --> Model["MLP hoặc Transformer"]
+    Check -->|"Token cho mô hình ngôn ngữ"| Model
+    Model --> WP["10 waypoint trong hệ tọa độ xe chủ"]
+    WP --> Safe["SafetyLayer"]
+    Safe -->|"Chấp nhận"| Control["Pure pursuit và PID"]
+    Safe -->|"Từ chối"| Brake["Phanh dự phòng"]
+    Check -->|"Từ chối"| Brake
+    Control --> Env["Gia tốc và góc lái trong HighwayEnv"]
+    Brake --> Env
+    Env --> Obs
 ```
 
-## Lộ trình 8 giai đoạn
+## Hợp đồng vào/ra
 
-| Giai đoạn | Nhánh dự kiến | Nội dung chính | Trạng thái |
-|---|---|---|---|
-| 1. Thiết lập nền tảng | `feat/01-setup` | Tổ chức package `src/hwil/`, khóa phiên bản thư viện (`uv`, CPU PyTorch), hệ thống YAML config, tiện ích seed, CI (`ruff` + `pytest`), khảo sát API thực tế của `highway-env`/`gymnasium` và tài liệu tiếng Việt | 🟢 hoàn thành |
-| 2. Dữ liệu chuyên gia | `feat/02-data` | Thu thập quỹ đạo chuyên gia `IDM`/`MOBIL`, lưu theo từng `episode` kèm `seed` và cấu hình môi trường; đóng gói dataset `v1` kèm thống kê, loại bỏ và ghi nhận lý do các `episode` chuyên gia gặp va chạm | 🟢 hoàn thành |
-| 3. Dataset & Biến đổi tọa độ | `feat/03-dataset` | Cửa sổ mẫu $K=5$ quá khứ $\rightarrow N=10$ tương lai, biến đổi `ego frame` có kiểm thử khứ hồi (*round-trip*), chia `train/val/test` 70/15/15 theo `episode` chống rò rỉ dữ liệu, chuẩn hóa chỉ khớp trên tập `train` | 🟢 hoàn thành |
-| 4. Mô hình Open-loop | `feat/04-models` | Đối sánh baseline `MLP` (1 frame) và `Causal Transformer` ($K=5$ frames) với hàm mất mát L1; đo `ADE`/`FDE`, dừng sớm, lưu checkpoint kèm config + thống kê chuẩn hóa + phiên bản dữ liệu trên 3 `seed` (`mean ± std`) | 🟢 hoàn thành |
-| 5. Điều khiển & Closed-loop | `feat/05-closed-loop` | Bộ điều khiển `pure-pursuit`/`PID`, tầng an toàn từ chối đầu ra `NaN`/phi vật lý/trễ kèm phanh nhẹ `fallback`; đánh giá `Expert` vs `MLP` vs `Transformer` trên 100 `seed` độc lập ở mật độ thường và mật độ cao | 🟢 hoàn thành |
-| 6. Học tương tác DAgger | `feat/06-dagger` | Ba vòng `DAgger` với hệ số $\beta$ giảm dần, quản lý phiên bản `v1-dagger1` đến `v1-dagger3`, so sánh closed-loop theo từng vòng với `Behavior Cloning` ở hai mật độ | 🟢 hoàn thành |
-| 7. Điều kiện hóa ngôn ngữ | `feat/07-language` | Tự động gán nhãn 5 lệnh (`KEEP_LANE`, `LANE_LEFT`, `LANE_RIGHT`, `SPEED_UP`, `SLOW_DOWN`) với các cách diễn đạt tiếng Anh; `tokenizer` mức từ đưa vào `Transformer`; từ chối lệnh bất khả thi/OOV và khảo sát cắt bỏ (*ablation*) | ⬜ |
-| 8. Đóng gói & Phát hành | `feat/08-release` | Phân tích tình huống thất bại (GIF), đo độ trễ CPU (batch 1, `p50`/`p95`, `observation age`), lượng tử hóa động tùy chọn, giao diện `predict()` độc lập trong `release/`, notebook demo Colab và tổng kết dự án | ⬜ |
+| Thành phần | Định dạng |
+|---|---|
+| Lịch sử | 5 khung liên tiếp cách nhau 0,2 s. Mỗi khung có `t`, `ego (6,)`, `neighbors (8, 5)` và `neighbor_mask (8,)`. Tọa độ đầu vào ở hệ đường mô phỏng. |
+| Chỉ dẫn | Mô hình ngôn ngữ nhận `instruction` tiếng Anh cùng `ego_lane_index` và `scene`. Bộ xác thực kiểm tra từ vựng, làn khả dụng, khoảng trống và tốc độ trước suy luận. |
+| Waypoint | `float32 (10, 2)` tính bằng mét, cách nhau 0,2 s và neo ở khung mới nhất. Trục `+x` hướng về trước và `+y` hướng sang phải. |
+| Quyết định và action | `accepted`, `reason`, tuổi quan sát và độ trễ. Đầu ra bị từ chối có waypoint bằng `None` và lệnh dự phòng. Dùng `return_command=True` để lấy gia tốc, góc lái và action chuẩn hóa. |
 
-## Cấu trúc repo
-
-```text
-highway-imitation/
-├── src/hwil/           # Mã nguồn chính của package
-│   ├── seeding.py      # Cố định seed cho Python / NumPy / PyTorch
-│   ├── config.py       # Đọc, kiểm tra và lưu cấu hình YAML + git commit hash
-│   ├── data.py         # Thu thập dữ liệu chuyên gia IDM/MOBIL và quản lý phiên bản dataset
-│   ├── dataset.py      # PyTorch Dataset, chia tập theo episode và chuẩn hóa không rò rỉ
-│   ├── transforms.py   # Biến đổi tọa độ world <-> ego frame
-│   ├── models.py       # Kiến trúc MLP baseline và Causal Transformer
-│   ├── train.py        # Vòng lặp huấn luyện, đánh giá open-loop (ADE/FDE), lưu checkpoint
-│   ├── controller.py   # Bộ điều khiển bám quỹ đạo pure-pursuit / PID
-│   ├── safety.py       # Kiểm tra tính hợp lệ đầu ra, giới hạn vật lý và cơ chế fallback
-│   ├── eval.py         # Đánh giá closed-loop ở mật độ chuẩn và mật độ cao
-│   ├── dagger.py       # Thu thập tương tác và huấn luyện lặp DAgger
-│   ├── language.py     # Sinh câu lệnh, word-level tokenizer và bộ lọc từ chối lệnh sai
-│   └── export.py       # Xuất mô hình, lượng tử hóa CPU và hàm suy luận độc lập predict()
-├── scripts/            # Các điểm vào dòng lệnh (CLI) cho thu thập dữ liệu, huấn luyện và đánh giá
-├── configs/            # Cấu hình YAML cho từng thí nghiệm (mọi siêu tham số đều nằm tại đây)
-├── tests/              # Kiểm thử tự động pytest (biến đổi tọa độ, chống leakage, safety, API...)
-├── notebooks/          # Notebook minh họa mỏng gọi lại module trong src/hwil/ (demo Colab ở Phase 8)
-├── results/            # Bảng số liệu tổng hợp và biểu đồ kích thước nhỏ được theo dõi trong git
-└── docs/               # Nhật ký thí nghiệm (EXPERIMENTS.md), ghi chú API và tài liệu học theo từng phase
-```
-
-> **Lưu trữ dữ liệu và checkpoint:** Các tập dữ liệu thô, dữ liệu đã xử lý và trọng số mô hình có dung lượng lớn nằm **ngoài git** tại thư mục do biến môi trường `$HWIL_DATA_ROOT` chỉ định (mặc định là `./data` nếu chưa thiết lập).
-
-## Tái lập kết quả
-
-Mọi thí nghiệm trong dự án tuân thủ quy tắc tái lập: dùng `Python 3.12` quản lý qua `uv` (với bản dựng `PyTorch` dành cho CPU), cố định toàn bộ `seed`, đặt mọi siêu tham số trong tệp cấu hình `configs/*.yaml` và lưu kèm bản sao cấu hình cùng mã băm `git commit` vào mỗi lần chạy.
-
-```bash
-# Thiết lập môi trường phát triển cục bộ (CPU, phiên bản đã khoá trong requirements.txt)
-uv venv --python 3.12
-uv pip install -r requirements.txt -e ".[dev]"
-export HWIL_DATA_ROOT=$PWD/data   # nơi lưu dữ liệu/checkpoint, nằm ngoài git
-
-# In phiên bản thư viện và API thực tế của highway-env (kết quả: docs/api-notes.md)
-.venv/bin/python scripts/inspect_env.py
-
-# Chạy kiểm tra chất lượng mã nguồn và bộ kiểm thử
-ruff check .
-ruff format --check .
-pytest -q
-```
-
-*Ghi chú:* Lệnh dòng lệnh (CLI) chính xác để tái tạo từng tập dữ liệu, mô hình và bảng kết quả sẽ được bổ sung tuần tự theo từng giai đoạn ngay khi module tương ứng hoàn thành.
-
-Tạo lại bảng, CSV và biểu đồ closed-loop sau khi có split v1 và các checkpoint Phase 4 trong `$HWIL_DATA_ROOT`.
-
-```sh
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python scripts/eval_closed_loop.py --config configs/eval_closed_loop.yaml
-```
-
-CSV từng episode và cấu hình hiệu lực được lưu trong `$HWIL_DATA_ROOT/eval/`. [Bảng closed-loop v1](results/closed_loop_v1.md)
-
-Tạo lại báo cáo DAgger từ một thư mục dữ liệu có tập `v1`, ba checkpoint Transformer BC và CSV từng episode của Phase 5. Nếu tự chạy lại Phase 5, cập nhật `dagger.baseline_episodes` trong cấu hình thành đường dẫn CSV tương đối so với `HWIL_DATA_ROOT`. Đặt `HWIL_DAGGER_RESULTS` là thư mục xuất báo cáo.
-
-```sh
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python scripts/run_dagger.py --config configs/dagger.yaml --results-dir "$HWIL_DAGGER_RESULTS"
-```
-
-Trên PowerShell với các biến môi trường tương ứng, chạy lệnh sau.
-
-```powershell
-$env:OPENBLAS_NUM_THREADS = '1'
-$env:OMP_NUM_THREADS = '1'
-.venv/Scripts/python.exe scripts/run_dagger.py --config configs/dagger.yaml --results-dir "$env:HWIL_DAGGER_RESULTS"
-```
-
-Ba vòng ghi `v1-dagger1` đến `v1-dagger3` dưới `$HWIL_DATA_ROOT/datasets/` và checkpoint dưới `$HWIL_DATA_ROOT/runs/dagger_v1/`. [Bảng, biểu đồ và seed va chạm DAgger](results/dagger_v1.md)
+`now` và `t` dùng cùng miền thời gian. Gói phát hành mang theo cấu hình, thống kê train và SHA-256 từng thành phần. Gói Phase 7 còn mang theo tokenizer. [Hợp đồng đầy đủ](docs/io-contract.md) · [Cách tạo gói](release/README.md)
 
 ## Kết quả
 
-Ở vòng DAgger cuối, tỷ lệ va chạm qua ba seed huấn luyện giảm từ 32,33 ± 27,65% xuống 28,33 ± 20,50% ở mật độ thường. Ở mật độ cao, tỷ lệ tăng từ 68,33 ± 19,50% lên 78,67 ± 21,22%. [EXP-09 và cấu hình tái lập](docs/EXPERIMENTS.md#exp-09--ba-vòng-dagger-và-so-sánh-ghép-cặp-với-behavior-cloning)
+### Open-loop
 
-Các giai đoạn tiếp theo sẽ đo tỷ lệ tuân thủ lệnh ngôn ngữ và độ trễ suy luận CPU (`p50`/`p95`). Các bảng của Behavior Cloning ghi sai số waypoint, tỷ lệ va chạm, quãng đường, tốc độ, `jerk`, lệch làn và `fallback`. [Bảng open-loop v1](results/open_loop_v1.md) · [Bảng closed-loop v1](results/closed_loop_v1.md)
+ADE là khoảng cách trung bình giữa các waypoint. FDE là khoảng cách ở waypoint cuối. Các hàng mô hình ghi trung bình ± độ lệch chuẩn mẫu qua ba seed trên tập test v1.
 
-Tạo lại bảng phân bố nhãn chỉ dẫn v1 bằng `.venv/bin/python scripts/label_instructions.py --config configs/language.yaml` sau khi đặt `HWIL_DATA_ROOT`. [Bảng phân bố nhãn](results/language_v1_labels.md)
+| Chính sách | ADE (m) | FDE (m) |
+|---|---:|---:|
+| Vận tốc không đổi | 0,2199 | 0,4967 |
+| MLP một khung | 0,1739 ± 0,0020 | 0,3525 ± 0,0067 |
+| Transformer năm khung | 0,1332 ± 0,0121 | 0,2801 ± 0,0281 |
 
-Phase 7B đo ADE/FDE theo lớp, mức tuân thủ và tỷ lệ va chạm trong ablation ghép cặp trên v1. [Bảng và biểu đồ](results/language_v1.md) · [Lệnh tái lập](docs/language.md#huấn-luyện-và-đánh-giá-phase-7b)
+Lệnh tổng hợp là `python scripts/aggregate_open_loop.py --dataset-config configs/dataset_v1.yaml`. [Bảng open-loop](results/open_loop_v1.md)
 
-Dự án **không điền sẵn số liệu ước lượng hay số giả định**. Nhật ký chi tiết của toàn bộ các lần thử nghiệm — bao gồm cả những thí nghiệm thất bại hoặc không cải thiện kết quả — được lưu tại [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md).
+### Closed-loop ở hai mật độ
+
+BC và DAgger vòng 3 dùng Transformer và ba seed huấn luyện, với 100 seed môi trường ghép cặp ở mỗi mật độ. Tỷ lệ va chạm giảm ở mật độ thường và tăng ở mật độ cao sau vòng cuối.
+
+| Mật độ | Chính sách | Va chạm (%) | Quãng đường (m) |
+|---|---|---:|---:|
+| Normal | BC | 32,33 ± 27,65 | 521,89 ± 63,04 |
+| Normal | DAgger vòng 3 | 28,33 ± 20,50 | 542,22 ± 55,51 |
+| Dense | BC | 68,33 ± 19,50 | 315,86 ± 80,81 |
+| Dense | DAgger vòng 3 | 78,67 ± 21,22 | 287,52 ± 85,84 |
+
+Chạy `python scripts/eval_closed_loop.py --config configs/eval_closed_loop.yaml` để tạo mốc BC. Trỏ `dagger.baseline_episodes` trong `configs/dagger.yaml` vào CSV vừa tạo bằng đường dẫn tương đối với `HWIL_DATA_ROOT`. Chạy `python scripts/run_dagger.py --config configs/dagger.yaml` với thư mục dữ liệu có split v1 và checkpoint BC. [BC closed-loop](results/closed_loop_v1.md) · [Các vòng DAgger](results/dagger_v1.md)
+
+### Ablation ngôn ngữ
+
+ADE dưới đây tính trên 414 cửa sổ thao tác, trung bình qua ba seed. Lệnh đúng ở open-loop được suy từ tương lai của chuyên gia nên phép đo có điều kiện oracle. Closed-loop phát lệnh từ trạng thái hiện tại, dùng checkpoint seed 0 và 100 episode ở mật độ v1 cho mỗi chế độ.
+
+| Chế độ | ADE thao tác (m) | Tuân thủ toàn bộ (%) | Tuân thủ nhóm thao tác | Va chạm (%) |
+|---|---:|---:|---:|---:|
+| Lệnh đúng | 0,5921 ± 0,0115 | 32,00 | 12/80 | 9,00 |
+| Lệnh khác ngẫu nhiên | 1,5791 ± 0,0478 | 31,00 | 12/80 | 12,00 |
+| Prefix rỗng | 1,0721 ± 0,0305 | 24,00 | 4/80 | 9,00 |
+| Transformer Phase 4 | 1,0650 ± 0,0490 | 21,00 | 1/80 | 11,00 |
+
+Chạy `python scripts/eval_language.py --config configs/eval_language.yaml --runs-dir "$languageRuns" --section open` và cùng lệnh với `--section closed`. Dùng hai đường dẫn được in ra cho `python scripts/report_language.py --open-run "$openRun" --closed-run "$closedRun"`. [Số đo theo lớp và mã từ chối](results/language_v1.md) · [Cách tạo nhãn và huấn luyện](docs/language.md#huấn-luyện-và-đánh-giá-phase-7b)
+
+### Phát lại các tình huống lỗi
+
+| Mật độ và seed môi trường | Chính sách | Tình huống |
+|---|---|---|
+| Normal `100000` | Transformer seed 1 | Tông đuôi ở bước 15. [GIF](results/gifs/normal_100000_transformer_seed1.gif) |
+| Normal `100005` | Transformer seed 0 | Trôi khỏi tâm làn và va chạm ở bước 131. [GIF](results/gifs/normal_100005_transformer_seed0.gif) |
+| Dense `100001` | MLP seed 1 | Dừng sau nhiều lần dùng phanh dự phòng. [GIF](results/gifs/dense_100001_mlp_seed1.gif) |
+| Normal `100000` | Expert IDM/MOBIL | Chạy đủ 150 bước, không va chạm. [GIF](results/gifs/normal_100000_expert.gif) |
+
+Mỗi GIF vẽ waypoint mô hình và waypoint của Expert trên cùng trạng thái đầu bước. Ví dụ `python scripts/render_episode.py --policy transformer --train-seed 1 --env-seed 100000 --density normal --start-step 1 --end-step 15 --out results/gifs/normal_100000_transformer_seed1.gif`. [Bốn GIF, phân tích và lệnh tạo lại từng đoạn](results/gifs/README.md)
+
+### Độ trễ gói phát hành
+
+Lượt cuối đo trên Windows với batch 1, một luồng và `--return-command`. Gói ngôn ngữ chạy với prefix rỗng.
+
+| Gói fp32 seed 0 | Forward p50 / p95 (ms) | predict p50 / p95 (ms) | Tuổi quan sát p50 / p95 (ms) |
+|---|---:|---:|---:|
+| Transformer BC | 0,460 / 0,745 | 1,162 / 1,982 | 0,000 / 0,000 |
+| Transformer ngôn ngữ | 0,571 / 0,948 | 1,237 / 2,062 | 0,000 / 0,000 |
+
+Với `out` là thư mục chứa hai gói, chạy `python scripts/bench_latency.py --release "$out/transformer-fp32" --release "$out/transformer-language-fp32" --threads 1 --warmup 100 --calls 1000 --return-command --out "$out/latency_final.md"`. [Số đo, tải máy và CSV](results/latency_v1.md#đo-lại-hai-gói-phát-hành-v10)
+
+## Giới hạn và hướng tiếp
+
+- Sai số open-loop thấp giúp chọn checkpoint. Closed-loop cần phép đo riêng vì chính sách tự tạo ra lịch sử cho các bước tiếp theo.
+- DAgger trên thiết lập này chưa cải thiện mật độ cao. Cần phân tích theo seed, đa dạng hóa dữ liệu dense và đánh giá lại các tình huống gần va chạm.
+- Open-loop có điều kiện oracle cho thấy mô hình dùng lệnh, còn ablation closed-loop cho thấy mức tuân thủ thao tác của lệnh đúng và ngẫu nhiên đều là 12/80. Cần thêm dữ liệu thao tác hiếm, nhiều checkpoint và đánh giá trên lệnh do người dùng cung cấp.
+- SafetyLayer kiểm tra tuổi quan sát và tính khả thi động học. Phanh dự phòng có thể làm xe dừng giữa hành trình. Kiểm tra vùng chiếm chỗ, thời gian đến va chạm và phục hồi sau khi dừng là các bước tiếp theo.
+- Thời gian đo trên CPU phản ánh cấu hình chạy, cửa sổ phát lại và tải máy đã ghi. Các kết quả từ đường cao tốc mô phỏng cần đánh giá bổ sung trước khi dùng cho xe thật. [Nhật ký thí nghiệm](docs/EXPERIMENTS.md)
+
+## Tái lập trên Linux và Windows
+
+Chạy từ thư mục gốc với Python 3.12, `uv` và checkpoint trong `HWIL_DATA_ROOT`. Cấu hình `pyproject.toml` chọn wheel PyTorch CPU. Dùng thư mục dữ liệu mới để thu và huấn luyện lại từ đầu. Có thể dùng dữ liệu và checkpoint có sẵn để chạy thẳng các lệnh đánh giá.
+
+### Linux
+
+```bash
+uv venv --python 3.12
+uv pip install --python .venv/bin/python -r requirements.txt -e ".[dev]"
+export HWIL_DATA_ROOT="$PWD/data"
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+py=.venv/bin/python
+"$py" scripts/collect_expert.py --config configs/data_v1.yaml
+"$py" scripts/build_splits.py --config configs/dataset_v1.yaml
+for cfg in mlp transformer; do
+  for seed in 0 1 2; do
+    "$py" scripts/train.py --config "configs/model_${cfg}.yaml" --seed "$seed"
+  done
+done
+"$py" scripts/aggregate_open_loop.py --dataset-config configs/dataset_v1.yaml
+"$py" scripts/eval_closed_loop.py --config configs/eval_closed_loop.yaml
+# Cập nhật dagger.baseline_episodes theo CSV vừa in trước khi chạy DAgger.
+"$py" scripts/run_dagger.py --config configs/dagger.yaml
+"$py" scripts/label_instructions.py --config configs/language.yaml
+languageRuns="$HWIL_DATA_ROOT/runs/phase7b-windows-compact"
+for seed in 0 1 2; do
+  "$py" scripts/train.py --config configs/model_transformer_language.yaml --seed "$seed" --runs-dir "$languageRuns"
+done
+"$py" scripts/eval_language.py --config configs/eval_language.yaml --runs-dir "$languageRuns" --section open
+"$py" scripts/eval_language.py --config configs/eval_language.yaml --runs-dir "$languageRuns" --section closed
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+"$py" -m pytest -q
+```
+
+### Windows (PowerShell)
+
+```powershell
+uv venv --python 3.12
+uv pip install --python .venv\Scripts\python.exe -r requirements.txt -e ".[dev]"
+$env:HWIL_DATA_ROOT = Join-Path $PWD 'data'
+$env:OMP_NUM_THREADS = $env:OPENBLAS_NUM_THREADS = $env:MKL_NUM_THREADS = '1'
+$py = '.\.venv\Scripts\python.exe'
+& $py scripts/collect_expert.py --config configs/data_v1.yaml
+& $py scripts/build_splits.py --config configs/dataset_v1.yaml
+foreach ($cfg in 'mlp', 'transformer') {
+    foreach ($seed in 0..2) {
+        & $py scripts/train.py --config "configs/model_$cfg.yaml" --seed $seed
+    }
+}
+& $py scripts/aggregate_open_loop.py --dataset-config configs/dataset_v1.yaml
+& $py scripts/eval_closed_loop.py --config configs/eval_closed_loop.yaml
+# Cập nhật dagger.baseline_episodes theo CSV vừa in trước khi chạy DAgger.
+& $py scripts/run_dagger.py --config configs/dagger.yaml
+& $py scripts/label_instructions.py --config configs/language.yaml
+$languageRuns = Join-Path $env:HWIL_DATA_ROOT 'runs/phase7b-windows-compact'
+foreach ($seed in 0..2) {
+    & $py scripts/train.py --config configs/model_transformer_language.yaml --seed $seed --runs-dir $languageRuns
+}
+& $py scripts/eval_language.py --config configs/eval_language.yaml --runs-dir $languageRuns --section open
+& $py scripts/eval_language.py --config configs/eval_language.yaml --runs-dir $languageRuns --section closed
+.\.venv\Scripts\ruff.exe check .
+.\.venv\Scripts\ruff.exe format --check .
+& $py -m pytest -q
+```
+
+Gán `openRun` và `closedRun` bằng đường dẫn hai lượt ablation trước khi gọi `report_language.py`. Các lệnh GIF và đo độ trễ dùng cùng trình thông dịch theo hệ điều hành. [Lệnh tạo gói và đo độ trễ](release/README.md)
+
+## Cấu trúc repo
+
+| Thư mục | Nội dung |
+|---|---|
+| `src/hwil/` | Dữ liệu, mô hình, DAgger, ngôn ngữ, SafetyLayer, controller và Predictor |
+| `scripts/`, `configs/` | Lệnh pipeline và cấu hình YAML |
+| `tests/` | Kiểm thử split, waypoint, lệnh ngôn ngữ, điều khiển, gói phát hành và notebook |
+| `results/` | Bảng, biểu đồ và các GIF nhỏ |
+| `release/`, `notebooks/` | Hướng dẫn gói CPU và notebook Colab |
+| `docs/` | Hợp đồng, nhật ký và ghi chú học tập |
+
+## Lộ trình
+
+| Giai đoạn | Đầu ra | Trạng thái |
+|---|---|:---:|
+| 1 | Cấu hình, seed, Python/CPU và CI | ✅ |
+| 2 | Dữ liệu chuyên gia IDM/MOBIL v1 | ✅ |
+| 3 | Cửa sổ, hệ tọa độ ego và split chống rò rỉ | ✅ |
+| 4 | MLP và Transformer Behavior Cloning | ✅ |
+| 5 | Controller, SafetyLayer và đánh giá closed-loop | ✅ |
+| 6 | DAgger qua ba vòng và so sánh ghép cặp | ✅ |
+| 7 | Tokenizer, validator và ablation ngôn ngữ | ✅ |
+| 8 | Predictor, gói CPU, GIF, độ trễ và Colab | ✅ |
+
+[Ghi chú theo giai đoạn](docs/learning/README.md) · [Pitch và câu hỏi phỏng vấn](docs/learning/INTERVIEW.md)

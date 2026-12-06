@@ -11,7 +11,5 @@ Thư mục này lưu hệ thống ghi chú kỹ thuật tiếng Việt đi kèm 
 - [`phase-05.md`](phase-05.md) — Điều khiển bám quỹ đạo bằng pure pursuit và PID, kiểm tra an toàn, tiền xử lý dùng chung khi huấn luyện và suy luận, kết quả closed-loop ở hai mật độ, ba tình huống thất bại và năm câu hỏi phỏng vấn.
 - [`phase-06.md`](phase-06.md) — Lệch phân phối khi tự lái, lịch beta, gán nhãn IDM/MOBIL trên bản sao, kết quả ghép cặp ở hai mật độ và năm câu hỏi phỏng vấn.
 - [`phase-07.md`](phase-07.md) — Gán nhãn hành vi lái, tokenizer theo từ, prefix ngôn ngữ trong Transformer nhân quả, mất cân bằng lớp, xác thực lệnh, ablation trên v1 và năm câu hỏi phỏng vấn.
-- `phase-08.md` *(Phase 8)* — Phân tích các tình huống thất bại đặc trưng, đo độ trễ suy luận thời gian thực trên CPU (`p50`/`p95`, `observation age`), lượng tử hóa động (*dynamic quantization*) và đóng gói hàm `predict()` độc lập.
-- `INTERVIEW.md` *(tổng hợp)* — Tổng hợp câu hỏi và gợi ý trả lời phỏng vấn vị trí **Machine Learning Engineer – E2E Driving & VLA**, kết nối trực tiếp các quyết định kỹ thuật và kết quả thực nghiệm của dự án với hệ thống tự hành thực tế.
-
-*Ghi chú:* Từng tệp `phase-0X.md` sẽ được biên soạn chi tiết và gắn liên kết ngay khi giai đoạn tương ứng hoàn thành, đồng thời cập nhật dần vào `INTERVIEW.md`.
+- [`phase-08.md`](phase-08.md) — Gói CPU fp32, xác thực chỉ dẫn và waypoint, đo độ trễ, lượng tử hóa và phân tích lỗi qua GIF.
+- [`INTERVIEW.md`](INTERVIEW.md) — Pitch khoảng hai phút, 15 câu hỏi phỏng vấn có số liệu, giới hạn của mô phỏng và các bước tiếp theo.

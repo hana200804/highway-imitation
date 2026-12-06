@@ -11,6 +11,8 @@ __pycache__/
 /data/
 /checkpoints/
 /runs/
+/release/*
+!/release/README.md
 *.npz
 *.pt
 *.pth
