@@ -1,10 +1,19 @@
 import json
 from pathlib import Path
+from shutil import copytree
 
 import numpy as np
 import pytest
 import torch
+import yaml
 
+from hwil.config import load_config
+from hwil.controller import (
+    ControlCommand,
+    PurePursuitController,
+    load_controller_config,
+    to_env_action,
+)
 from hwil.data import collect_episode
 from hwil.dataset import Normalizer, WindowDataset, compute_file_sha256
 from hwil.export import (
@@ -14,7 +23,7 @@ from hwil.export import (
     Predictor,
     export_release,
 )
-from hwil.models import build_model
+from hwil.models import MLPPolicy, build_model
 from hwil.train import load_checkpoint, load_training_config
 from hwil.transforms import ego_to_world, vectors_ego_to_world
 
@@ -49,6 +58,16 @@ def packaged(request, episode, tmp_path_factory):
     with torch.random.fork_rng():
         torch.manual_seed(3)
         model = build_model(config)
+    # Keep the synthetic checkpoint input-dependent and close to a feasible trajectory.
+    head = model.network[-1] if isinstance(model, MLPPolicy) else model.waypoint_head
+    speed = float(recorded_history(episode)["ego"][-1, 3])
+    steps = config["sequence"]
+    times = steps["dt"] * np.arange(1, steps["prediction_steps"] + 1)
+    waypoints = np.column_stack(((speed + 0.25) * times, times * 0.1))
+    normalized = (waypoints - normalizer.target_mean) / normalizer.target_std
+    with torch.no_grad():
+        head.weight.mul_(0.001)
+        head.bias.copy_(torch.from_numpy(normalized.flatten()))
     checkpoint = root / "best.pt"
     torch.save(
         {
@@ -91,6 +110,7 @@ def test_predict_matches_offline_recorded_window_and_uses_last_frame(packaged, e
     assert result.latency_ms > 0
     assert result.waypoints.shape == (10, 2)
     assert result.waypoints.dtype == np.float32
+    assert result.command is result.fallback_command is result.env_action is None
     np.testing.assert_array_equal(result.waypoints, expected)
     batch, _, _ = predictor.prepare_batch(history, timestamp)
     for key, values in batch.items():
@@ -98,6 +118,20 @@ def test_predict_matches_offline_recorded_window_and_uses_last_frame(packaged, e
     np.testing.assert_array_equal(
         Predictor(release).predict(history, now=timestamp).waypoints, result.waypoints
     )
+    controlled = predictor.predict(history, now=timestamp, return_command=True)
+    controller = PurePursuitController.from_config(
+        load_controller_config(_CONFIGS / "controller.yaml")
+    )
+    assert controlled.accepted
+    assert controlled.command == controller.step(expected, float(history["ego"][-1, 3]))
+    assert controlled.fallback_command is None
+    np.testing.assert_array_equal(controlled.env_action, to_env_action(*controlled.command))
+    np.testing.assert_array_equal(controlled.waypoints, expected)
+    repeated = predictor.predict(history, now=timestamp, return_command=True)
+    assert repeated.command == controller.step(expected, float(history["ego"][-1, 3]))
+    predictor.predict(history, now=timestamp + 1.0)
+    restarted = predictor.predict(history, now=timestamp, return_command=True)
+    assert restarted.command == controlled.command
 
     # A rigid transform of all world states preserves the ego-relative output.
     for name, columns in (("ego", slice(4, 6)), ("neighbors", slice(3, 5))):
@@ -136,7 +170,7 @@ def test_predict_matches_offline_recorded_window_and_uses_last_frame(packaged, e
         ({"t": [0, 0.1, 0.2, 0.3, 0.4]}, PredictionReason.BAD_TIMESTEP),
         ({"now": np.nan}, PredictionReason.INVALID_CLOCK),
         ({"now": 0.0}, PredictionReason.FUTURE_TIMESTAMP),
-        ({"now": 10.0}, PredictionReason.STALE_INPUT),
+        ({"now": 10.0}, PredictionReason.STALE_OBSERVATION),
     ],
 )
 def test_invalid_history_returns_explicit_rejection(packaged, episode, change, reason):
@@ -149,12 +183,14 @@ def test_invalid_history_returns_explicit_rejection(packaged, episode, change, r
     assert not result.accepted
     assert result.reason == reason
     assert result.waypoints is None
+    assert result.fallback_command == ControlCommand(-2.0, 0.0)
+    assert result.command is result.env_action is None
     assert result.detail
     assert result.latency_ms >= 0
     with pytest.raises(PredictionInputError) as exc:
         predictor.prepare_batch(history, now)
     assert exc.value.reason == reason
-    if reason in (PredictionReason.STALE_INPUT, PredictionReason.FUTURE_TIMESTAMP):
+    if reason in (PredictionReason.STALE_OBSERVATION, PredictionReason.FUTURE_TIMESTAMP):
         assert result.timestamp == history["t"][-1]
         assert result.observation_age_s == pytest.approx(now - result.timestamp)
 
@@ -170,7 +206,73 @@ def test_default_clock_and_tolerance(packaged, episode, monkeypatch):
     assert result.accepted
     assert result.observation_age_s == pytest.approx(0.125)
     assert predictor.predict(history, now=timestamp + 0.25).accepted
-    assert predictor.predict(history, now=timestamp + 0.251).reason == PredictionReason.STALE_INPUT
+    assert (
+        predictor.predict(history, now=timestamp + 0.251).reason
+        == PredictionReason.STALE_OBSERVATION
+    )
+
+
+def test_stale_stopped_observation_skips_model_and_returns_fallback(packaged, episode, monkeypatch):
+    _, release, _ = packaged
+    predictor = Predictor(release)
+    history = recorded_history(episode)
+    history["ego"][-1, 3] = 0.0
+    timestamp = history["t"][-1]
+
+    def unexpected_forward(*args):
+        pytest.fail("Stale observations must skip the model")
+
+    monkeypatch.setattr(predictor.model, "forward", unexpected_forward)
+    result = predictor.predict(history, now=timestamp + 0.301, return_command=True)
+    assert not result.accepted
+    assert result.reason == PredictionReason.STALE_OBSERVATION
+    assert result.waypoints is None
+    assert result.fallback_command == result.command == ControlCommand(0.0, 0.0)
+    np.testing.assert_array_equal(result.env_action, [0.0, 0.0])
+
+
+def test_nan_weights_return_fallback(packaged, episode):
+    _, release, _ = packaged
+    predictor = Predictor(release)
+    with torch.no_grad():
+        for parameter in predictor.model.parameters():
+            parameter.fill_(torch.nan)
+    history = recorded_history(episode)
+    result = predictor.predict(history, now=history["t"][-1])
+    assert not result.accepted
+    assert result.reason == PredictionReason.NAN_OR_INF
+    assert result.waypoints is None
+    assert result.fallback_command == ControlCommand(-2.0, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("first_waypoint", "reason"),
+    [
+        ((-1.0, 0.0), PredictionReason.BACKWARDS),
+        ((1.0, 4.0), PredictionReason.INFEASIBLE_LATERAL_JUMP),
+        ((10.0, 0.0), PredictionReason.INFEASIBLE_SPEED),
+        ((0.0, 0.0), PredictionReason.INFEASIBLE_ACCEL),
+    ],
+)
+def test_infeasible_waypoints_return_fallback(
+    packaged, episode, monkeypatch, first_waypoint, reason
+):
+    _, release, _ = packaged
+    predictor = Predictor(release)
+    history = recorded_history(episode)
+    waypoints = np.zeros((10, 2), dtype=np.float32)
+    waypoints[0] = first_waypoint
+    normalizer = predictor.normalizer
+    normalized = torch.from_numpy(
+        ((waypoints - normalizer.target_mean) / normalizer.target_std).astype(np.float32)
+    )
+    monkeypatch.setattr(predictor.model, "forward", lambda batch: normalized.unsqueeze(0))
+    result = predictor.predict(history, now=history["t"][-1], return_command=True)
+    assert not result.accepted
+    assert result.reason == reason
+    assert result.waypoints is None
+    assert result.command == result.fallback_command == ControlCommand(-2.0, 0.0)
+    np.testing.assert_array_equal(result.env_action, np.array([-0.4, 0.0], dtype=np.float32))
 
 
 def test_manifest_hashes_tokenizer_and_torchscript(packaged, episode, tmp_path):
@@ -186,6 +288,14 @@ def test_manifest_hashes_tokenizer_and_torchscript(packaged, episode, tmp_path):
     assert {path.name for path in release.iterdir()} == manifest["files"].keys() | {"manifest.json"}
     for name, digest in manifest["files"].items():
         assert compute_file_sha256(release / name) == digest
+    control_path = release / "controller.yaml"
+    assert manifest["files"]["controller.yaml"] == compute_file_sha256(control_path)
+    control = load_config(control_path)
+    original = load_controller_config(_CONFIGS / "controller.yaml")
+    assert "extends" not in control
+    assert control["controller"] == original["controller"]
+    assert control["safety"] == original["safety"]
+    assert control["env"]["config"]["action"] == original["env"]["config"]["action"]
     predictor = Predictor(release)
     assert manifest["num_parameters"] == sum(p.numel() for p in predictor.model.parameters())
     batch, _, _ = predictor.prepare_batch(recorded_history(episode), episode["t"][6])
@@ -205,6 +315,10 @@ def test_manifest_hashes_tokenizer_and_torchscript(packaged, episode, tmp_path):
     copy.write_text("{}")
     with pytest.raises(ValueError, match="SHA-256.*tokenizer"):
         Predictor(new_manifest.parent)
+    copy.write_bytes(sidecar.read_bytes())
+    new_manifest.with_name("controller.yaml").write_text("safety: {}\n")
+    with pytest.raises(ValueError, match="SHA-256.*controller"):
+        Predictor(new_manifest.parent)
 
 
 def test_untraceable_export_keeps_eager_release(packaged, tmp_path, monkeypatch):
@@ -221,6 +335,29 @@ def test_untraceable_export_keeps_eager_release(packaged, tmp_path, monkeypatch)
     predictor = Predictor(out)
     assert predictor.manifest["torchscript"] == "unavailable"
     assert not (out / "model.torchscript.pt").exists()
+
+
+def test_loads_existing_v1_release_with_safety_defaults(packaged, episode, tmp_path):
+    _, release, _ = packaged
+    legacy = copytree(release, tmp_path / "legacy")
+    control = legacy / "controller.yaml"
+    control.unlink()
+    config_path = legacy / "config.yaml"
+    config = load_config(config_path)
+    config["inference"]["max_age_s"] = 0.5
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    manifest_path = legacy / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    del manifest["files"][control.name]
+    manifest["files"][config_path.name] = compute_file_sha256(config_path)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    predictor = Predictor(legacy)
+    history = recorded_history(episode)
+    timestamp = history["t"][-1]
+    assert predictor.predict(history, now=timestamp + 0.4, return_command=True).accepted
+    rejected = predictor.predict(history, now=timestamp + 0.6)
+    assert rejected.reason == PredictionReason.STALE_OBSERVATION
+    assert rejected.fallback_command == ControlCommand(-2.0, 0.0)
 
 
 @pytest.mark.filterwarnings("ignore:torch.ao.quantization is deprecated:DeprecationWarning")
