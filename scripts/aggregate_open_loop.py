@@ -68,7 +68,7 @@ def _summary_row(model, records, *, trained=True):
 def _write_tables(output_dir, version, split_hash, rows):
     csv_path = output_dir / f"open_loop_{version}.csv"
     with csv_path.open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
