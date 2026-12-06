@@ -9,7 +9,7 @@ from time import perf_counter_ns, time
 
 import numpy as np
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, default_collate
 
 from hwil.config import Config, resolve_data_root
 from hwil.dataset import WindowDataset, compute_file_sha256, load_episode_npz, parse_episode_int_id
@@ -47,6 +47,15 @@ def load_test_data(
         max_neighbors=predictor.max_neighbors,
         normalizer=predictor.normalizer,
     )
+
+    def collate(samples):
+        batch = default_collate(samples)
+        if predictor.tokenizer is not None:
+            shape = (len(samples), predictor.tokenizer.max_length)
+            batch["instr_tokens"] = torch.zeros(shape, dtype=torch.long)
+            batch["instr_mask"] = torch.zeros(shape, dtype=torch.bool)
+        return batch
+
     # Keep the timed policy path fixed and include the controller on an accepted trajectory.
     skipped = 0
     for episode_id in test_ids:
@@ -68,7 +77,11 @@ def load_test_data(
                     "replay_last_frame": end - 1,
                     "skipped_histories": skipped,
                 }
-                loader = DataLoader(dataset, batch_size=predictor.config["dataset"]["batch_size"])
+                loader = DataLoader(
+                    dataset,
+                    batch_size=predictor.config["dataset"]["batch_size"],
+                    collate_fn=collate,
+                )
                 return history, loader, replay
             skipped += 1
     raise ValueError("No test history passed SafetyLayer for latency measurement")
@@ -155,6 +168,7 @@ def write_reports(rows: list[Config], report: Path) -> None:
             "đến khi API đọc đồng hồ, trước khi chạy mô hình.",
             "Các lượt đo phát lại lịch sử đầu tiên được chấp nhận theo thứ tự tập test.",
             "CSV ghi episode, chỉ số khung cuối từ 0 và số lịch sử bị bỏ qua.",
+            "Gói ngôn ngữ chạy với prefix rỗng trong cả phép đo độ trễ và ADE.",
             "",
             "ADE dùng tất cả cửa sổ của tập test theo phân chia gốc, đánh giá bằng các batch",
             "theo cấu hình bộ dữ liệu để giảm thời gian chạy. Bản qint8 dùng lượng tử hóa",
@@ -207,7 +221,11 @@ def main() -> None:
         for threads in thread_counts:
             torch.set_num_threads(threads)
             row = {
-                "model_type": manifest["model_type"],
+                "model_type": (
+                    f"{manifest['model_type']}-language"
+                    if predictor.tokenizer is not None
+                    else manifest["model_type"]
+                ),
                 "precision": "qint8" if manifest["quantization"] else "fp32",
                 "quantized_engine": manifest["quantized_engine"] or "",
                 "cpu": cpu,

@@ -40,3 +40,14 @@ theo cấu hình bộ dữ liệu để giảm thời gian chạy. Bản qint8 d
 Transformer áp dụng cho các lớp tuyến tính bên ngoài encoder.
 
 Tái tạo các gói và chạy lại phép đo theo [hướng dẫn phát hành](../release/README.md).
+
+## Đo lại hai gói phát hành v1.0
+
+Windows 11 Home Single Language (build 26300), Intel Core i5-11400H và PyTorch 2.10.0+cpu. Mỗi gói dùng batch 1, một luồng, 100 lượt làm nóng và 1.000 lượt đo. Lệnh `--return-command` đo cả SafetyLayer, controller và chuẩn hóa action. Gói ngôn ngữ dùng prefix rỗng cho cả phép đo độ trễ và ADE. [CSV của lượt đo](latency_final.csv)
+
+| Gói fp32 | Forward p50 / p95 (ms) | predict p50 / p95 (ms) | Tuổi quan sát p50 / p95 (ms) | ADE test (m) |
+|---|---:|---:|---:|---:|
+| Transformer BC seed 0 | 0,460 / 0,745 | 1,162 / 1,982 | 0,000 / 0,000 | 0,145830 |
+| Transformer ngôn ngữ seed 0, prefix rỗng | 0,571 / 0,948 | 1,237 / 2,062 | 0,000 / 0,000 | 0,189142 |
+
+Lệnh đo mất 8,17 s. Bộ đếm CPU toàn máy cho 21% ngay trước và 43% ngay sau lệnh. Hai ảnh chụp này chưa mô tả tải trung bình trong cả lượt đo. Tại thời điểm bắt đầu, phép đo chưa thấy tiến trình Python nền. Mỗi gói dùng lịch sử được SafetyLayer chấp nhận đầu tiên của `episode_000109`, kết thúc ở khung chỉ số 6 với BC và 5 với gói ngôn ngữ. Tuổi quan sát p50 và p95 bằng 0 vì hai lần đọc đồng hồ thường trùng mốc. Tập test dùng 5.304 cửa sổ cho mỗi gói. [Lệnh tái lập](../release/README.md#tạo-và-đo-hai-gói-v10)

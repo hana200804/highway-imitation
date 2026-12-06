@@ -259,3 +259,15 @@ Lượt lặp lại cho cùng ADE ở cả bốn gói. Độ trễ tuyệt đố
 | **Kết luận** | Bộ lọc waypoint chấp nhận các dự đoán ở cả hai vụ va chạm. Tập MLP cho thấy số lần phanh đáng kể đi kèm mất khả năng tiến về phía trước dù xe tránh được va chạm. |
 
 Bốn GIF có tổng dung lượng 1.153.068 byte. Trong lượt xuất trên Windows, thời gian phát lại và ghi ảnh cho từng GIF theo thứ tự các lệnh là 33,39 s, 88,15 s, 81,30 s và 52,20 s. Các lượt chạy tuần tự với một luồng PyTorch.
+
+### EXP-17 — Độ trễ của hai gói fp32 v1.0
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-07 |
+| **Giả thuyết** | Có thể đo batch 1 từ quan sát đến action cho cả hai gói cuối trên CPU một luồng. |
+| **Config** | Intel Core i5-11400H, Windows 11 build 26300, PyTorch 2.10.0+cpu, một luồng, batch 1, 100 lượt làm nóng và 1.000 lượt đo mỗi gói. Bản ngôn ngữ dùng prefix rỗng. Hai checkpoint seed 0 lấy từ Phase 4 và lượt huấn luyện chính Phase 7. |
+| **Phiên bản dữ liệu** | `v1`, 5.304 cửa sổ test mỗi gói. Cửa sổ đo độ trễ là lịch sử đầu tiên qua SafetyLayer của từng gói. |
+| **Lệnh chạy** | `scripts/bench_latency.py --threads 1 --warmup 100 --calls 1000 --return-command` với hai gói fp32. [Các lệnh đầy đủ](../release/README.md#tạo-và-đo-hai-gói-v10) |
+| **Kết quả** | p50 / p95 của `predict` là 1,162 / 1,982 ms cho BC và 1,237 / 2,062 ms cho gói ngôn ngữ. Lệnh mất 8,17 s, với CPU toàn máy 21% trước và 43% sau lệnh. [Bảng và CSV](../results/latency_v1.md#đo-lại-hai-gói-phát-hành-v10) |
+| **Kết luận** | Cả hai hàng bao gồm SafetyLayer và controller. Khung phát lại khác nhau giữa hai gói và phép đo prefix rỗng bỏ qua kiểm tra câu lệnh, nên số đo chỉ mô tả các đường chạy đã đo. |
