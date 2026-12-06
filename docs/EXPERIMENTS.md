@@ -30,9 +30,18 @@ Khi thêm một thí nghiệm mới vào phần **Nhật ký chi tiết** bên d
 
 | Mã | Ngày | Giả thuyết | Config | Phiên bản dữ liệu | Lệnh chạy | Kết quả | Kết luận |
 |---|---|---|---|---|---|---|---|
-
-*Chưa có thí nghiệm nào được ghi nhận ở Phase 1 (thiết lập nền tảng). Các bản ghi thực tế sẽ bắt đầu được bổ sung từ Phase 2.*
+| EXP-01 | 2026-12-06 | Chuyên gia IDM/MOBIL có thể tạo vài trăm tập chạy hợp lệ trong ngân sách 15 phút trên CPU. | `configs/data_v1.yaml` (`105fc6d`) | `v1` | `python scripts/collect_expert.py --config configs/data_v1.yaml` | Giữ 240/240 tập chạy, 9600 khung trong 169.03567731900148 s. | Dùng v1 để tạo các cửa sổ lịch sử và waypoint. |
 
 ## Nhật ký chi tiết
 
-*(Các mục `EXP-01`, `EXP-02`, ... sẽ được nối tiếp theo trình tự thời gian tại đây khi chạy thực nghiệm thực tế.)*
+### EXP-01 — Thu thập dữ liệu chuyên gia v1
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-06 |
+| **Giả thuyết** | Chuyên gia IDM/MOBIL có thể tạo vài trăm tập chạy hợp lệ trong ngân sách 15 phút trên CPU với thời lượng mô phỏng 8 s mỗi tập chạy. |
+| **Config** | `configs/data_v1.yaml` (commit `105fc6d`, seed 0–239, 4 tiến trình CPU). |
+| **Phiên bản dữ liệu** | `v1`, tại `$HWIL_DATA_ROOT/datasets/v1/`. |
+| **Lệnh chạy** | `python scripts/collect_expert.py --config configs/data_v1.yaml` trong môi trường `.venv` đã kích hoạt và có biến `HWIL_DATA_ROOT`. |
+| **Kết quả** | Thu 240, giữ 240, loại 0. Tổng cộng 9600 khung và 189 lần đổi làn trong 169.03567731900148 s trên CPU. Xem [thống kê v1](../results/data_v1_stats.md). |
+| **Kết luận** | Đạt mục tiêu về số tập chạy và thời gian thu thập. Dùng v1 ở bước tạo tập dữ liệu và dành seed từ 100000 trở lên cho đánh giá closed-loop. |
