@@ -32,6 +32,9 @@ Khi thêm một thí nghiệm mới vào phần **Nhật ký chi tiết** bên d
 |---|---|---|---|---|---|---|---|
 | EXP-01 | 2026-12-06 | Đo chi phí thu thập với thời lượng 8 s. | `configs/data_v1.yaml` (`574e9ea`) | `v1` thử nghiệm | `python scripts/collect_expert.py --config configs/data_v1.yaml` | Thu và giữ 240, loại 0, có 9.600 khung trong 169,0 s. | Đã thay thế vì tập chạy ngắn và số mẫu có thể tạo còn ít. |
 | EXP-02 | 2026-12-06 | Thu vài trăm tập chạy 30 s trong 15 phút trên CPU. | `configs/data_v1.yaml` (`4e9298a`) | `v1` | `python scripts/collect_expert.py --config configs/data_v1.yaml` | Giữ 264/264 tập chạy, 39.600 khung trong 594,3 s. | Dùng v1 để tạo cửa sổ lịch sử và waypoint. |
+| EXP-03 | 2026-12-06 | Chia 70/15/15 theo episode và khớp chuẩn hóa chỉ trên tập train mà không rò rỉ dữ liệu. | `configs/dataset_v1.yaml` (`2c4ea0f`, seed 42) | `v1` | `python scripts/build_splits.py --config configs/dataset_v1.yaml` | Train/val/test: 185/40/39 tập (25.160/5.440/5.304 cửa sổ) trong 0,60 s. | Tách biệt hoàn toàn ở mức episode và cửa sổ; sẵn sàng huấn luyện Phase 4. |
+| EXP-04 | 2026-12-06 | MLP dùng khung hiện tại sẽ dự đoán chính xác hơn mốc vận tốc không đổi. | `configs/model_mlp.yaml` (`b1e8199`, seed 0–2) | `v1` | Ba lệnh trong mục EXP-04 bên dưới. | ADE/FDE kiểm thử là 0,1739 ± 0,0020 / 0,3525 ± 0,0067 m. | Giảm ADE 20,9% và FDE 29,0% so với mốc vận tốc không đổi. |
+| EXP-05 | 2026-12-06 | Transformer nhân quả dùng 5 khung sẽ giảm sai số so với MLP. | `configs/model_transformer.yaml` (`b1e8199`, seed 0–2) | `v1` | Ba lệnh trong mục EXP-05 bên dưới. | ADE/FDE kiểm thử là 0,1332 ± 0,0121 / 0,2801 ± 0,0281 m. | Giảm ADE 23,4% và FDE 20,6% so với MLP, với thời gian huấn luyện trung bình cao hơn. |
 
 ## Nhật ký chi tiết
 
@@ -58,3 +61,53 @@ Khi thêm một thí nghiệm mới vào phần **Nhật ký chi tiết** bên d
 | **Lệnh chạy** | `python scripts/collect_expert.py --config configs/data_v1.yaml` trong môi trường `.venv` đã kích hoạt và có biến `HWIL_DATA_ROOT`. |
 | **Kết quả** | Thu 264, giữ 264, loại 0 và không ghi nhận va chạm của ego. Có 39.600 khung và 35.904 cửa sổ có thể tạo với K=5, N=10 trước khi chia tập. Thời gian thu thập trên CPU là 594,3 s. [Thống kê v1](../results/data_v1_stats.md) |
 | **Kết luận** | Đạt mục tiêu thời gian thu thập. Dùng bản 30 s để tạo mẫu ở bước tiếp theo và dành seed từ 100000 trở lên cho đánh giá closed-loop. |
+
+### EXP-03 — Chia tập theo episode và chuẩn hóa trên tập huấn luyện
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-06 |
+| **Giả thuyết** | Chia 264 tập chạy v1 theo tỷ lệ 70/15/15 ở mức episode và khớp thống kê `mean`/`std` chỉ trên các cửa sổ của tập `train` (riêng xe lân cận chỉ tính trên các ô có xe thật, kèm `std_floor = 0.01`) sẽ loại bỏ rò rỉ giữa các tập và giữ đặc trưng `cos(heading)` ổn định số học. |
+| **Config** | `configs/dataset_v1.yaml` (commit `2c4ea0f`, `split_seed: 42`, `loader_seed: 42`, `K = 5`, `N = 10`, `M = 8`, `std_floor: 0.01`, `batch_size: 64`). |
+| **Phiên bản dữ liệu** | `v1`, đọc từ `$HWIL_DATA_ROOT/datasets/v1/` và ghi tệp dẫn xuất vào `$HWIL_DATA_ROOT/datasets/v1/splits/` (`split.json` có SHA-256 `ef438cd2e03cd157...`, `normalizer.json`). |
+| **Lệnh chạy** | `HWIL_DATA_ROOT=$PWD/data .venv/bin/python scripts/build_splits.py --config configs/dataset_v1.yaml` |
+| **Kết quả** | Hoàn tất toàn bộ kiểm tra chống rò rỉ và khớp thống kê trong **0,597 s** trên CPU. Số tập chạy theo phân chia Hamilton: `train = 185`, `val = 40`, `test = 39` (tổng 264 tập). Số cửa sổ tương ứng (136 cửa sổ/tập): `train = 25.160`, `val = 5.440`, `test = 5.304` (tổng 35.904 cửa sổ). Trên tập `train`, `target` có trung bình `(24,068; 0,003)` m và độ lệch chuẩn `(12,650; 0,626)` m; thành phần `cos(heading)` của `ego` và `nbr` đều chạm ngưỡng dưới `std_floor = 0,010`, tránh phóng đại nhiễu góc nhỏ. Minh họa một cửa sổ đổi làn: [sample_window.png](../results/figures/sample_window.png). |
+| **Kết luận** | Giả thuyết đúng: dữ liệu `train/val/test` tách rời tuyệt đối ở cả mức episode lẫn cửa sổ, tệp `normalizer.json` gắn chặt với băm SHA-256 của `split.json`, sẵn sàng cho huấn luyện `MLP` và `Causal Transformer` ở Phase 4. |
+
+### EXP-04 — MLP dự đoán điểm đường đi từ khung hiện tại
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-06 |
+| **Giả thuyết** | Đặc trưng xe lân cận trong khung hiện tại giúp MLP dự đoán điểm đường đi với ADE và FDE thấp hơn mốc ngoại suy vận tốc hiện tại của xe chủ. |
+| **Config** | `configs/model_mlp.yaml`, commit sạch `b1e8199`, seed `0`, `1`, `2` cho khởi tạo trọng số và xáo trộn mẫu. Hai lớp ẩn rộng 128, tốc độ học 0,001, batch 128, tối đa 60 epoch, dừng sớm sau 8 epoch liên tiếp mà ADE xác thực không cải thiện. Mỗi lượt dùng 2 luồng PyTorch trên Intel Core i5-11400H. |
+| **Phiên bản dữ liệu** | `v1`, dùng phân chia theo episode và chuẩn hóa từ EXP-03. Có 25.160 cửa sổ huấn luyện, 5.440 cửa sổ xác thực và 5.304 cửa sổ kiểm thử. |
+| **Lệnh chạy** | Đặt `HWIL_DATA_ROOT` tới thư mục chứa `datasets/v1` và chạy từ thư mục gốc của dự án.<br>`.venv/bin/python scripts/train.py --config configs/model_mlp.yaml --seed 0`<br>`.venv/bin/python scripts/train.py --config configs/model_mlp.yaml --seed 1`<br>`.venv/bin/python scripts/train.py --config configs/model_mlp.yaml --seed 2` |
+| **Kết quả** | ADE/FDE xác thực đạt 0,1538 ± 0,0018 / 0,2987 ± 0,0039 m. ADE/FDE kiểm thử đạt 0,1739 ± 0,0020 / 0,3525 ± 0,0067 m. Theo thứ tự seed `0`, `1`, `2`, mất 15,67 / 26,71 / 22,18 s, dừng ở epoch 17 / 28 / 24 và chọn checkpoint ở epoch 9 / 20 / 16. [Bảng kết quả](../results/open_loop_v1.md) |
+| **Kết luận** | Kết quả ủng hộ giả thuyết. MLP giảm ADE kiểm thử 20,9% và FDE kiểm thử 29,0% so với mốc vận tốc không đổi (0,2199 m ADE và 0,4967 m FDE). |
+
+### EXP-05 — Transformer nhân quả với lịch sử 5 khung
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-06 |
+| **Giả thuyết** | Lịch sử 5 khung giúp mô hình nhận biết biến động của xe chủ và xe lân cận, từ đó giảm ADE và FDE kiểm thử so với MLP một khung. |
+| **Config** | `configs/model_transformer.yaml`, commit sạch `b1e8199`, seed `0`, `1`, `2`. Hai lớp encoder với `d_model = 64` và 4 đầu chú ý mỗi lớp, tốc độ học 0,0005. Batch 128, tối đa 60 epoch, patience 8, và 2 luồng PyTorch mỗi lượt như EXP-04. |
+| **Phiên bản dữ liệu** | `v1`, dùng cùng phân chia episode và thống kê chuẩn hóa với EXP-04. |
+| **Lệnh chạy** | `.venv/bin/python scripts/train.py --config configs/model_transformer.yaml --seed 0`<br>`.venv/bin/python scripts/train.py --config configs/model_transformer.yaml --seed 1`<br>`.venv/bin/python scripts/train.py --config configs/model_transformer.yaml --seed 2` |
+| **Kết quả** | ADE/FDE xác thực đạt 0,1225 ± 0,0098 / 0,2512 ± 0,0242 m. ADE/FDE kiểm thử đạt 0,1332 ± 0,0121 / 0,2801 ± 0,0281 m. Theo thứ tự seed `0`, `1`, `2`, mất 203,76 / 297,42 / 266,05 s, kết thúc ở epoch 36 / 60 / 51 và chọn checkpoint ở epoch 28 / 54 / 43. [Đường cong ADE](../results/figures/open_loop_curves.png) |
+| **Kết luận** | Kết quả ủng hộ giả thuyết so sánh. Transformer giảm ADE kiểm thử 23,4% và FDE kiểm thử 20,6% so với MLP. Thời gian trung bình là 255,74 s mỗi lượt, gấp khoảng 11,9 lần MLP, và độ lệch chuẩn giữa các seed cao hơn. |
+
+Ba seed chạy song song trên cùng CPU. Trong mỗi seed, MLP chạy trước Transformer. Các giá trị `±` là độ lệch chuẩn mẫu. Thời gian mỗi lượt đo từ lúc bắt đầu vòng huấn luyện đến khi vòng lặp kết thúc, gồm đánh giá xác thực và ghi checkpoint. Các lượt huấn luyện dùng nguyên giới hạn 60 epoch và batch 128 từ cấu hình Phase 4A.
+
+Chạy lại đánh giá từ checkpoint, ví dụ với Transformer seed 0.
+
+```sh
+.venv/bin/python scripts/eval_open_loop.py --checkpoint "$HWIL_DATA_ROOT/runs/transformer/seed0/best.pt"
+```
+
+Tạo lại bảng Markdown, CSV và biểu đồ từ sáu thư mục chạy.
+
+```sh
+.venv/bin/python scripts/aggregate_open_loop.py
+```
