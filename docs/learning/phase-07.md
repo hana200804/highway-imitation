@@ -39,12 +39,14 @@ Trong thử nghiệm ghép cặp, cả bốn chế độ nhận cùng lệnh yê
 
 Trên 414 cửa sổ test có thao tác, ADE trung bình theo ba seed là 0,5921 m với lệnh đúng, 1,5791 m với lệnh khác ngẫu nhiên, 1,0721 m với prefix rỗng và 1,0650 m với đối chứng Phase 4. Trên toàn bộ 5.304 cửa sổ, ADE của lệnh đúng là 0,1388 m và của Phase 4 là 0,1332 m. Mức cải thiện tập trung ở các thao tác hiếm.
 
+Trong closed-loop, lệnh đúng đạt 32/100 lượt, gồm 20/20 giữ làn và 12/80 thao tác. Lệnh ngẫu nhiên đạt 31/100 và cũng đạt 12/80 thao tác. Lệnh đúng thực hiện được 4/15 lượt sang trái và 8/20 lượt giảm tốc. Cả bốn chế độ đạt 0 lượt sang phải và 0 lượt tăng tốc trong 2 s. Mô hình dùng thông tin lệnh rõ rệt trong dự đoán offline, còn mức tuân thủ khi tự lái cần được kiểm chứng trên nhiều checkpoint và kịch bản hơn.
+
 ## Năm câu hỏi phỏng vấn
 
 1. **Từ câu tiếng Anh tới mô hình đi qua những bước nào?** Tách từ, tra ID, đệm tối đa 12 vị trí, gắn mặt nạ và tạo embedding từ kèm vị trí. Prefix chỉ được đọc cùng các khung hợp lệ theo mặt nạ nhân quả.
 2. **Vì sao pipeline này thuộc chính sách có điều kiện ngôn ngữ?** Nó dùng 5 khung động học có cấu trúc và dự đoán 10 waypoint. Khả năng xử lý ảnh camera hay LiDAR nằm ngoài dữ liệu và kiến trúc đã chạy.
 3. **Vì sao cần lấy mẫu theo lớp?** 23.441 trong 25.160 cửa sổ train là `KEEP_LANE`. Trọng số nghịch đảo căn bậc hai tăng tần suất gặp thao tác hiếm, đồng thời giữ phân bố test thực tế.
-4. **Hệ thống xử lý lệnh không khả thi ra sao?** Kiểm tra điều kiện trước suy luận, ghi mã lý do, rồi đưa `KEEP_LANE` vào mô hình. Kiểm thử với HighwayEnv đã chạy năm tình huống từ chối và ghi nhận mô hình chỉ nhận token của câu giữ làn.
-5. **Kết quả nào cho thấy mô hình dùng chỉ dẫn, và giới hạn là gì?** Trên 414 cửa sổ thao tác test, ADE của lệnh đúng là 0,5921 m và của lệnh ngẫu nhiên là 1,5791 m. Lệnh đúng chứa thông tin về hành vi tương lai của chuyên gia, do đó cần đọc thêm kết quả closed-loop với lệnh phát từ trạng thái hiện tại.
+4. **Hệ thống xử lý lệnh không khả thi ra sao?** Kiểm tra điều kiện trước suy luận, ghi mã lý do, rồi đưa `KEEP_LANE` vào mô hình. Cả 5/5 tình huống thử trong HighwayEnv đều ghi đúng mã từ chối và dùng câu giữ làn.
+5. **Kết quả nào cho thấy mô hình dùng chỉ dẫn, và giới hạn là gì?** Trên 414 cửa sổ thao tác test, ADE của lệnh đúng là 0,5921 m và của lệnh ngẫu nhiên là 1,5791 m. Closed-loop chấm thao tác từ lệnh cấp bên ngoài và cả hai chế độ cùng đạt 12/80. Các kết quả đo hai khả năng khác nhau của chính sách.
 
 [Bảng và hình kết quả](../../results/language_v1.md) · [Cấu hình và các lệnh tái lập](../language.md)
