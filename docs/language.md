@@ -68,6 +68,9 @@ Trong 2 s phản hồi, lệnh đổi làn đạt nếu lần đổi làn đầu
 Đặt `HWIL_DATA_ROOT` và chạy ở thư mục gốc sau khi kích hoạt môi trường Python. Dùng thư mục đầu ra mới để giữ nguyên các checkpoint có sẵn.
 
 ```powershell
+$env:OMP_NUM_THREADS = '1'
+$env:MKL_NUM_THREADS = '1'
+$env:OPENBLAS_NUM_THREADS = '1'
 $runs = Join-Path $env:HWIL_DATA_ROOT 'runs/phase7b-windows-compact'
 foreach ($seed in 0..2) {
     python scripts/train.py --config configs/model_transformer_language.yaml --seed $seed --runs-dir $runs
@@ -81,5 +84,7 @@ Mỗi lệnh đánh giá in đường dẫn thư mục chạy mới. Gán hai đ
 ```powershell
 python scripts/report_language.py --open-run $openRun --closed-run $closedRun
 ```
+
+Để dùng hai tiến trình một luồng, có thể chạy bản cấu hình trên và một bản sao với `evaluation.seed_start: 100050` và `evaluation.episodes: 50` trong tệp cấu hình closed-loop được tham chiếu. Giữ nguyên đường dẫn liên kết tới cấu hình dữ liệu và bộ điều khiển. Phần đầu cần hoàn thành đủ bốn chế độ trên các seed từ `100000` đến `100049`. Kết xuất bảng bằng cách thêm `--closed-tail $closedTail` vào lệnh báo cáo, với `$closedTail` là thư mục phần sau.
 
 Bản chụp cấu hình lưu hash của split và checkpoint. Các CSV lưu từng episode, từng tình huống thử từ chối và từng nhóm ADE/FDE theo seed. [Bảng kết quả](../results/language_v1.md) · [Ghi chú học tập](learning/phase-07.md)

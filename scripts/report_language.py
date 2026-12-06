@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 from collections import Counter, defaultdict
+from datetime import UTC, datetime
 from pathlib import Path
 from statistics import mean, stdev
 
@@ -158,10 +159,64 @@ def plot(open_rows: list[Config], closed_rows: list[Config], output: Path) -> No
     plt.close(fig)
 
 
-def write_report(open_run: Path, closed_run: Path, output: Path) -> None:
+def closed_measurements(
+    first: Path, tail: Path | None
+) -> tuple[Config, list[Config], list[Config], str]:
+    snapshot = load_config(first / "config.yaml")
+    rows = read_rows(first / "episodes.csv")
+    first_commit = snapshot["git"]["commit"][:7]
+    if tail is None:
+        seconds = float((first / "wall_clock_seconds.txt").read_text())
+        note = f"Closed-loop dùng commit `{first_commit}` và mất {seconds:.2f} s."
+        return snapshot, rows, read_rows(first / "invalid_probes.csv"), note
+
+    tail_snapshot = load_config(tail / "config.yaml")
+    config, tail_config = snapshot["config"], tail_snapshot["config"]
+    shared_keys = (
+        "split_sha256",
+        "checkpoint_sha256",
+        "ablation_seed",
+        "closed_loop",
+        "sequence",
+        "traffic_envs",
+        "controller",
+        "safety",
+        "learned_action",
+    )
+    if any(config[key] != tail_config[key] for key in shared_keys):
+        raise ValueError("Closed-loop parts must use the same evaluation settings and checkpoints")
+    start, length = (config["evaluation"][key] for key in ("seed_start", "episodes"))
+    cutoff, tail_length = (tail_config["evaluation"][key] for key in ("seed_start", "episodes"))
+    if (
+        not start < cutoff < start + length
+        or cutoff + tail_length != start + length
+        or (cutoff - start) % len(LABELS)
+    ):
+        raise ValueError("Tail must finish the original seed range and preserve command rotation")
+    tail_rows = read_rows(tail / "episodes.csv")
+    if any(not cutoff <= int(row["seed"]) < start + length for row in tail_rows):
+        raise ValueError("Tail contains a seed outside its configured range")
+    rows = [row for row in rows if row["seed"] and int(row["seed"]) < cutoff] + tail_rows
+    timestamp = first.name.rsplit("_", 1)[-1]
+    started = datetime.strptime(timestamp, "%Y%m%dT%H%M%S%fZ").replace(tzinfo=UTC)
+    finished = (tail / "wall_clock_seconds.txt").stat().st_mtime
+    seconds = finished - started.timestamp()
+    tail_commit = tail_snapshot["git"]["commit"][:7]
+    note = (
+        f"Closed-loop dùng seed `{start}`–`{cutoff - 1}` từ commit `{first_commit}` "
+        f"và seed `{cutoff}`–`{start + length - 1}` từ commit `{tail_commit}`. "
+        f"Tổng thời gian từ khi bắt đầu phần đầu tới khi hoàn tất phần sau là {seconds:.2f} s, "
+        "gồm các tình huống thử từ chối và thời gian hai phần chạy đồng thời."
+    )
+    return snapshot, rows, read_rows(tail / "invalid_probes.csv"), note
+
+
+def write_report(
+    open_run: Path, closed_run: Path, output: Path, closed_tail: Path | None = None
+) -> None:
     open_snapshot = load_config(open_run / "config.yaml")
-    closed_snapshot = load_config(closed_run / "config.yaml")
-    config = closed_snapshot["config"]
+    snapshot, episodes, probe_rows, closed_note = closed_measurements(closed_run, closed_tail)
+    config = snapshot["config"]
     closed = config["closed_loop"]
     open_config = open_snapshot["config"]
     if (
@@ -182,7 +237,6 @@ def write_report(open_run: Path, closed_run: Path, output: Path) -> None:
         for row in training
     ]
     open_rows = summarize_open(read_rows(open_run / "open_loop.csv"), open_config["training_seeds"])
-    episodes = read_rows(closed_run / "episodes.csv")
     closed_rows = summarize_closed(episodes, config)
     probes = [
         {
@@ -192,7 +246,7 @@ def write_report(open_run: Path, closed_run: Path, output: Path) -> None:
             "input_instruction": row["input_instruction"],
             "count": 1,
         }
-        for row in read_rows(closed_run / "invalid_probes.csv")
+        for row in probe_rows
     ]
     rows = training_rows + open_rows + closed_rows + probes
     fields = list(dict.fromkeys(key for row in rows for key in row))
@@ -203,7 +257,7 @@ def write_report(open_run: Path, closed_run: Path, output: Path) -> None:
         writer.writerows(rows)
 
     open_time = float((open_run / "wall_clock_seconds.txt").read_text())
-    closed_time = float((closed_run / "wall_clock_seconds.txt").read_text())
+    open_commit = open_snapshot["git"]["commit"][:7]
     lines = [
         "# Đánh giá Transformer có điều kiện ngôn ngữ trên v1",
         "",
@@ -211,9 +265,7 @@ def write_report(open_run: Path, closed_run: Path, output: Path) -> None:
         "Đối chứng dùng checkpoint Transformer Phase 4 cùng seed và cùng thống kê chuẩn hóa. "
         "Tất cả kết quả trong bảng đều từ mô phỏng.",
         "",
-        f"Open-loop dùng commit `{open_snapshot['git']['commit'][:7]}` và mất {open_time:.2f} s. "
-        f"Closed-loop dùng commit `{closed_snapshot['git']['commit'][:7]}` và mất "
-        f"{closed_time:.2f} s, gồm cả các tình huống thử từ chối.",
+        f"Open-loop dùng commit `{open_commit}` và mất {open_time:.2f} s. {closed_note}",
         "",
         "| Seed huấn luyện | Commit | Epoch tốt nhất | Giây trên CPU |",
         "|---:|---|---:|---:|",
@@ -306,9 +358,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--open-run", required=True, type=Path)
     parser.add_argument("--closed-run", required=True, type=Path)
+    parser.add_argument("--closed-tail", type=Path, help="Completed tail of a split rollout run")
     parser.add_argument("--results-dir", type=Path, default=Path("results"))
     args = parser.parse_args()
-    write_report(args.open_run, args.closed_run, args.results_dir)
+    write_report(args.open_run, args.closed_run, args.results_dir, args.closed_tail)
 
 
 if __name__ == "__main__":
