@@ -42,3 +42,30 @@ tiếp. Nếu có ít hơn `M` xe, các ô cuối được điền 0 cho cả n�
 Tập chạy có va chạm, có khung ngoài đường, có ít hơn 15 khung hoặc có giá trị không hữu hạn
 được ghi lý do loại tương ứng là `crashed`, `off_road`, `too_short` hoặc `nonfinite`.
 Mỗi tập chạy bị loại được tính một lần theo lý do đầu tiên phù hợp theo thứ tự trên.
+
+## Mẫu huấn luyện
+
+Từ mỗi tập chạy giữ lại có độ dài `T` khung, `WindowDataset` (`src/hwil/dataset.py`) tạo một mẫu
+ứng với từng chỉ số thời gian hiện tại `t` thỏa mãn `K - 1 <= t <= T - 1 - N`. Với cấu hình cơ sở
+`K = 5` khung lịch sử, `N = 10` điểm đích tương lai, `M = 8` ô xe lân cận và `dt = 0.2 s`, mỗi tập
+chạy 150 khung của v1 sinh `136` cửa sổ (`4 <= t <= 139`). Đầu vào chỉ được phép đọc các khung
+`t - K + 1 .. t`, còn nhãn mục tiêu chỉ đọc các khung `t + 1 .. t + N`.
+
+Toàn bộ vị trí, góc hướng (mã hóa thành `cos(heading), sin(heading)`) và vận tốc trong cửa sổ đều
+được biến đổi sang hệ quy chiếu gắn với tâm và hướng của `ego` tại khung hiện tại `t` (chi tiết tại
+[`coordinate-frames.md`](coordinate-frames.md)). Mỗi lô dữ liệu (`batch`) kích thước `B` từ
+`DataLoader` là một từ điển gồm các trường sau:
+
+| Khóa | Dạng | Kiểu | Nội dung |
+|---|---|---|---|
+| `ego_hist` | `(B, K, 6)` | `float32` | Lịch sử `ego` gồm `x, y, cos(heading), sin(heading), vx, vy` trong hệ quy chiếu `ego` tại khung `t`. |
+| `nbr_hist` | `(B, K, M, 6)` | `float32` | Cùng 6 đặc trưng cho `M` ô xe lân cận ở từng khung lịch sử (quy chiếu theo tư thế `ego` tại khung `t`); bằng `0` tại các ô đệm cả trước và sau chuẩn hóa. |
+| `nbr_mask` | `(B, K, M)` | `bool` | `True` tại ô có xe thật, `False` tại ô đệm. |
+| `target` | `(B, N, 2)` | `float32` | Tọa độ `(x, y)` tương lai của `ego` ở các khung `t + 1 .. t + N` trong hệ `ego` tại khung `t` (tính bằng m trước chuẩn hóa; mô hình dự đoán trên không gian đã chuẩn hóa và dùng `Normalizer.denormalize_target` để đổi về m khi tính `ADE`/`FDE`). |
+| `meta` | `dict` | — | Thông tin truy vết không đưa vào mô hình: `episode_id` `(B,)` `int64`, chỉ số khung `t` `(B,)` `int64` và `timestamp` `(B,)` `float64` (giây). |
+
+Danh sách tập chạy `train/val/test` (70/15/15) và tham số `Normalizer` được tạo bằng
+`scripts/build_splits.py` và lưu tại `$HWIL_DATA_ROOT/datasets/v1/splits/split.json` cùng
+`normalizer.json`. Trung bình và độ lệch chuẩn theo từng đặc trưng chỉ được khớp trên các cửa sổ
+của tập `train` (thống kê xe lân cận chỉ tính trên các ô có `nbr_mask == True`), có áp ngưỡng dưới
+`std_floor` và lưu kèm phiên bản dữ liệu cùng mã băm SHA-256 của `split.json`.
