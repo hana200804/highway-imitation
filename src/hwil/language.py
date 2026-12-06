@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from math import isfinite
 from pathlib import Path
 from random import Random
 
@@ -165,6 +166,7 @@ class Reason(StrEnum):
     EMPTY = "EMPTY"
     OUT_OF_VOCAB = "OUT_OF_VOCAB"
     LOW_CONFIDENCE = "LOW_CONFIDENCE"
+    INVALID_SCENE = "INVALID_SCENE"
     NO_SUCH_LANE = "NO_SUCH_LANE"
     TARGET_LANE_OCCUPIED = "TARGET_LANE_OCCUPIED"
     AT_SPEED_LIMIT = "AT_SPEED_LIMIT"
@@ -266,6 +268,19 @@ class InstructionValidator:
             return Decision(False, Reason.LOW_CONFIDENCE, None, 0.0)
         instruction = matches[0]
         confidence = 1.0 - unk_fraction
+
+        if (
+            not isfinite(ego_state.speed_mps)
+            or not isfinite(scene.speed_limit_mps)
+            or not 0 <= ego_state.lane_index < scene.lane_count
+            or not isfinite(scene.lane_count)
+            or any(
+                not 0 <= neighbor.lane_index < scene.lane_count
+                or not isfinite(neighbor.longitudinal_offset_m)
+                for neighbor in scene.neighbors
+            )
+        ):
+            return Decision(False, Reason.INVALID_SCENE, instruction, confidence)
 
         if instruction in LANE_OFFSETS:
             target_lane = ego_state.lane_index + LANE_OFFSETS[instruction]

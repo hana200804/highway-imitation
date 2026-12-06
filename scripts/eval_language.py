@@ -113,7 +113,8 @@ def choose_request(
     rng = Random(seed)
     for label in labels[preferred:] + labels[:preferred]:
         text = sample_paraphrase(label, pools, rng)
-        if validator.assess(text, ego, scene).accepted:
+        decision = validator.assess(text, ego, scene)
+        if decision.accepted or decision.reason == Reason.INVALID_SCENE:
             return text
     raise ValueError("The held-out pool must have an accepted KEEP_LANE phrase")
 

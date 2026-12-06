@@ -162,6 +162,27 @@ def test_validator_accepts_train_and_held_out_wordings(validator, instruction):
         ),
         ("Don't shift left", EgoState(1, 20), Scene(3, 30), Reason.OUT_OF_VOCAB, None),
         ("Lane", EgoState(1, 20), Scene(3, 30), Reason.LOW_CONFIDENCE, None),
+        (
+            "Speed up",
+            EgoState(1, float("nan")),
+            Scene(3, 30),
+            Reason.INVALID_SCENE,
+            Instruction.SPEED_UP,
+        ),
+        (
+            "Speed up",
+            EgoState(1, 20),
+            Scene(3, float("inf")),
+            Reason.INVALID_SCENE,
+            Instruction.SPEED_UP,
+        ),
+        (
+            "Shift left",
+            EgoState(1, 20),
+            Scene(3, 30, (NeighborState(0, float("nan")),)),
+            Reason.INVALID_SCENE,
+            Instruction.LANE_LEFT,
+        ),
         ("Shift left", EgoState(0, 20), Scene(3, 30), Reason.NO_SUCH_LANE, Instruction.LANE_LEFT),
         ("Shift right", EgoState(2, 20), Scene(3, 30), Reason.NO_SUCH_LANE, Instruction.LANE_RIGHT),
         (
