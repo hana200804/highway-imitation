@@ -200,7 +200,7 @@ def test_recorder_schema_and_crash_frame(data_root, caplog):
     metadata = load_dataset_metadata(path)
     assert metadata["version"] == "v1-dagger1"
     assert metadata["parent_version"] == "v1" and metadata["iteration"] == 1
-    assert metadata["policy_checkpoint"].endswith("/best.pt")
+    assert Path(metadata["policy_checkpoint"]) == Path("best.pt").resolve()
     assert metadata["beta"] == 0.5 and metadata["seeds"] == [1_000]
     assert metadata["git"]["commit"]
     assert metadata["counts"]["dropped"] == 0 and metadata["counts"]["crash_episodes"] == 1
