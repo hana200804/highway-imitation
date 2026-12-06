@@ -22,6 +22,7 @@ class Instruction(StrEnum):
 
 
 LANE_OFFSETS = {Instruction.LANE_LEFT: -1, Instruction.LANE_RIGHT: 1}
+ABLATIONS = ("correct", "random", "empty", "no_language")
 _WORD = re.compile(r"[^\W_]+")
 _LOGGER = logging.getLogger(__name__)
 

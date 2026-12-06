@@ -9,6 +9,7 @@ from torch import Tensor
 
 from hwil.config import Config
 from hwil.language import (
+    ABLATIONS,
     LANE_OFFSETS,
     Decision,
     EgoState,
@@ -18,8 +19,6 @@ from hwil.language import (
     Scene,
     sample_paraphrase,
 )
-
-ABLATIONS = ("correct", "random", "empty", "no_language")
 
 
 def instruction_scene(env: AbstractEnv) -> tuple[EgoState, Scene]:
