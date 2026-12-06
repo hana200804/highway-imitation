@@ -105,3 +105,5 @@ pytest -q
 Các bảng số liệu đánh giá **open-loop** (`ADE`, `FDE`), **closed-loop** (tỷ lệ va chạm, quãng đường, tốc độ, `jerk`, lệch làn, số lần `fallback`), đường cong hội tụ **DAgger**, tỷ lệ tuân thủ lệnh ngôn ngữ và độ trễ suy luận CPU (`p50`/`p95`) sẽ được cập nhật trực tiếp từ các lần chạy thực tế qua từng giai đoạn.
 
 Dự án **không điền sẵn số liệu ước lượng hay số giả định**. Nhật ký chi tiết của toàn bộ các lần thử nghiệm — bao gồm cả những thí nghiệm thất bại hoặc không cải thiện kết quả — được lưu tại [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md).
+
+Bộ đo độ trễ CPU chạy qua `.venv/bin/python scripts/bench_latency.py` với các đường dẫn `--release` đến gói cần đo. [Hướng dẫn tạo gói và chạy phép đo v1](release/README.md)
