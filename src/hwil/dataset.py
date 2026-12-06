@@ -18,8 +18,10 @@ from hwil.language_dataset import LanguageWindowDataset, load_language_artifacts
 from hwil.split import (
     SPLIT_NAMES,
     EpisodeId,
-    assert_no_leakage,
+    assert_episode_files_disjoint,
+    episode_file,
     load_split,
+    parse_episode_int_id,
     save_split,
     split_episodes,
 )
@@ -42,21 +44,6 @@ def load_dataset_config(path: str | Path) -> Config:
 def compute_file_sha256(path: str | Path) -> str:
     """Return the hex SHA-256 digest of ``path``."""
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
-def parse_episode_int_id(episode_id: EpisodeId) -> int:
-    """Extract a deterministic integer episode identifier (e.g. ``'episode_000042' -> 42``)."""
-    if isinstance(episode_id, bool):
-        raise ValueError("episode_id must not be a boolean")
-    if isinstance(episode_id, (int, np.integer)):
-        return int(episode_id)
-    if isinstance(episode_id, str):
-        if episode_id.isdigit():
-            return int(episode_id)
-        tail = episode_id.rsplit("_", 1)[-1]
-        if tail.isdigit():
-            return int(tail)
-    raise ValueError(f"Cannot parse integer episode_id from {episode_id!r}")
 
 
 def load_dataset_metadata(dataset_dir: str | Path) -> Config:
@@ -619,11 +606,9 @@ class WindowDataset(Dataset[dict[str, Any]]):
     ) -> "WindowDataset":
         """Load kept ``.npz`` files for ``episode_ids`` from ``dataset_dir``."""
         base_dir = Path(dataset_dir)
-        episodes: list[tuple[EpisodeId, dict[str, np.ndarray]]] = []
-        for ep_id in episode_ids:
-            stem = ep_id if isinstance(ep_id, str) else f"episode_{int(ep_id):06d}"
-            npz_path = base_dir / f"{stem}.npz"
-            episodes.append((ep_id, load_episode_npz(npz_path)))
+        episodes = [
+            (ep_id, load_episode_npz(episode_file(base_dir, ep_id))) for ep_id in episode_ids
+        ]
         return cls(
             episodes,
             history_frames=history_frames,
@@ -701,10 +686,10 @@ def build_splits_and_normalizer(
     dataset_dir = root / "datasets" / version
     metadata = load_dataset_metadata(dataset_dir)
     kept = kept_episode_entries(metadata)
-    episode_ids = [str(entry["episode_id"]) for entry in kept]
+    episode_ids = [entry["episode_id"] for entry in kept]
 
     split = split_episodes(episode_ids, fractions=fractions, seed=split_seed)
-    assert_no_leakage(split)
+    assert_episode_files_disjoint(dataset_dir, split)
 
     splits_dir = dataset_dir / "splits"
     split_path = save_split(split, splits_dir / "split.json")
@@ -770,7 +755,7 @@ def make_dataloaders(
     split_path = splits_dir / "split.json"
     norm_path = splits_dir / "normalizer.json"
 
-    split = load_split(split_path)
+    split = load_split(split_path, dataset_dir=dataset_dir)
     split_sha256 = compute_file_sha256(split_path)
 
     normalizer: Normalizer | None = None

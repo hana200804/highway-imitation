@@ -62,7 +62,7 @@ def held_out_loaders(
     ):
         raise ValueError("Checkpoint normalizer does not match the selected dataset and split.json")
 
-    split = load_split(split_path)
+    split = load_split(split_path, dataset_dir=dataset_dir)
     sequence = config["sequence"]
     if tokenizer is not None:
         language_dir = dataset_dir / "language"

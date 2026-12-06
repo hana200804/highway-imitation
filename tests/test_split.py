@@ -105,3 +105,21 @@ def test_save_and_load_split_round_trip_records_seed_and_fractions(tmp_path):
     out_path.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(ValueError, match="leakage"):
         load_split(out_path)
+
+
+def test_split_rejects_mixed_episode_aliases(tmp_path):
+    leaked = {"train": [0], "val": [], "test": ["episode_000000"]}
+    with pytest.raises(ValueError, match="leakage"):
+        save_split(leaked, tmp_path / "split.json")
+    with pytest.raises(ValueError, match="unique"):
+        split_episodes([0, "episode_000000"])
+
+
+def test_load_split_rejects_different_ids_for_same_file(tmp_path):
+    original = tmp_path / "episode_000000.npz"
+    original.touch()
+    (tmp_path / "episode_000001.npz").hardlink_to(original)
+    path = save_split({"train": [0], "val": [], "test": [1]}, tmp_path / "split.json")
+
+    with pytest.raises(ValueError, match="file leakage"):
+        load_split(path, dataset_dir=tmp_path)

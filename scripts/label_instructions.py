@@ -16,7 +16,6 @@ from hwil.dataset import (
     compute_file_sha256,
     load_dataset_config,
     load_episode_npz,
-    parse_episode_int_id,
     verified_window_indices,
 )
 from hwil.language import (
@@ -27,7 +26,7 @@ from hwil.language import (
     label_instruction,
     sample_paraphrase,
 )
-from hwil.split import SPLIT_NAMES, EpisodeId, load_split
+from hwil.split import SPLIT_NAMES, EpisodeId, episode_file, load_split, parse_episode_int_id
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -47,8 +46,7 @@ def label_split(
     counts: Counter[Instruction] = Counter()
     for episode_id in episode_ids:
         numeric_id = parse_episode_int_id(episode_id)
-        stem = episode_id if isinstance(episode_id, str) else f"episode_{numeric_id:06d}"
-        episode = load_episode_npz(dataset_dir / f"{stem}.npz")
+        episode = load_episode_npz(episode_file(dataset_dir, episode_id))
         lanes = episode["ego_lane_index"]
         speeds = episode["ego"][:, 3]
         indices, _, future = verified_window_indices(len(speeds), history_frames, prediction_steps)
@@ -128,7 +126,7 @@ def label_dataset(config_path: Path, data_root: Path, report_path: Path) -> Conf
     thresholds = LabelThresholds(**config["labelling"])
     dataset_dir = data_root / "datasets" / version
     split_path = dataset_dir / "splits" / "split.json"
-    split = load_split(split_path)
+    split = load_split(split_path, dataset_dir=dataset_dir)
     split_sha256 = compute_file_sha256(split_path)
 
     train = config["paraphrases"]["train"]

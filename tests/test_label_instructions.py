@@ -1,6 +1,8 @@
+import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 import yaml
 
 from hwil.config import load_config
@@ -61,3 +63,21 @@ def test_label_dataset_preserves_split_and_fits_only_train_paraphrases(tmp_path)
     run_config = load_config(output / "config.yaml")
     assert run_config["config"]["split_file_sha256"] == source_digests[0]
     assert [compute_file_sha256(path) for path in input_paths] == source_digests
+
+
+def test_label_dataset_rejects_mixed_ids_before_export(tmp_path):
+    dataset = tmp_path / "datasets" / "v1"
+    split = dataset / "splits" / "split.json"
+    split.parent.mkdir(parents=True)
+    split.write_text(
+        json.dumps(
+            {"seed": 0, "fractions": None, "train": [0], "val": [], "test": ["episode_000000"]}
+        ),
+        encoding="utf-8",
+    )
+    np.savez(dataset / "episode_000000.npz", ego=np.zeros((15, 6)), ego_lane_index=np.zeros(15))
+    config = Path(__file__).resolve().parents[1] / "configs" / "language.yaml"
+
+    with pytest.raises(ValueError, match="leakage"):
+        label_dataset(config, tmp_path, tmp_path / "report.md")
+    assert not (dataset / "language").exists()
