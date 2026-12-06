@@ -5,7 +5,7 @@ Tập dữ liệu nằm ở `$HWIL_DATA_ROOT/datasets/v1/`. Mỗi tập chạy �
 Danh sách `episodes` trong `metadata.json` ghi mã tập chạy, seed, cấu hình môi trường thực tế,
 số khung, cờ va chạm, lý do loại và tên tệp cho từng lần chạy. Tập chạy bị loại có `file: null`.
 Cùng tệp này lưu phiên bản, cấu hình đầy đủ, mã commit, cờ thay đổi chưa commit và thống kê
-các tập chạy được giữ. V1 thu thập seed từ 0 đến 239 và dành seed từ 100000 trở lên cho
+các tập chạy được giữ. V1 thu thập seed từ 0 đến 263 và dành seed từ 100000 trở lên cho
 đánh giá closed-loop.
 
 ## Mảng trong mỗi tệp NPZ
@@ -29,6 +29,8 @@ các tập chạy được giữ. V1 thu thập seed từ 0 đến 239 và dành
 Mỗi hàng chứa trạng thái sau một bước chính sách. Giữa hai hàng, mô phỏng chạy ba bước vật lý
 ở 15 Hz, nên `dt = 0.2 s` và hàng đầu tiên có `t = 0.2 s`. Lệnh trong
 `expert_action` là lệnh đã áp dụng ở bước vật lý cuối cùng của khoảng thời gian đó.
+Gymnasium giới hạn số bước chính sách, nên tập chạy đủ thời lượng có 150 khung và kết thúc
+ở `t = 30.0 s` dù bộ đếm thời gian của HighwayEnv có sai số khi cộng dồn.
 
 Vị trí, hướng và vận tốc dùng hệ tọa độ thế giới của mô phỏng. Thành phần `vx, vy` lấy từ
 `Vehicle.velocity`, bằng tốc độ nhân với véc-tơ đơn vị theo hướng xe. Xe lân cận được xếp
