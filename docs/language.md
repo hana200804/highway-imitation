@@ -1,6 +1,6 @@
 # Chỉ dẫn ngôn ngữ cho chính sách lái xe
 
-Mục tiêu là dự đoán các điểm đường đi dựa trên lịch sử trạng thái xe và một chỉ dẫn tiếng Anh. Đây là chính sách có điều kiện theo ngôn ngữ, dùng đặc trưng dạng số của xe chủ và xe lân cận. Một hệ VLA đầy đủ còn cần đầu vào thị giác. Phase 7A tạo nhãn, bộ tách từ và bộ kiểm tra chỉ dẫn. Việc đưa token vào Transformer và đo mức tuân thủ chỉ dẫn thuộc Phase 7B.
+Mục tiêu là dự đoán các điểm đường đi dựa trên lịch sử trạng thái xe và một chỉ dẫn tiếng Anh. Đây là chính sách có điều kiện theo ngôn ngữ, dùng đặc trưng dạng số của xe chủ và xe lân cận. Một hệ VLA đầy đủ còn cần đầu vào thị giác. Phase 7A tạo nhãn, bộ tách từ và bộ kiểm tra chỉ dẫn. Phase 7B đưa token vào Transformer và đo mức tuân thủ trong mô phỏng.
 
 ## Tập chỉ dẫn
 
@@ -51,3 +51,34 @@ Các trạng thái tương lai chỉ dùng ở phía mục tiêu để suy ra nh
 ```
 
 Thư mục `$HWIL_DATA_ROOT/datasets/v1/language/` chứa `train.npz`, `val.npz`, `test.npz`, `tokenizer.json` và bản chụp `config.yaml` kèm commit và SHA-256 của tệp chia tập. Mỗi dòng trong tệp NPZ gồm `episode_id`, `t`, `instruction` và `text`. Hai trường đầu là khóa ghép với cửa sổ của bộ dữ liệu. Nguồn đầu vào gồm các tệp episode và tệp chia tập đã có từ EXP-03. [Bảng phân bố nhãn](../results/language_v1_labels.md)
+
+## Huấn luyện và đánh giá Phase 7B
+
+Transformer ghép prefix từ vào trước năm token trạng thái xe. Mỗi từ có embedding và vị trí riêng. Mặt nạ chặn các token đệm và giữ thứ tự nhân quả. Token trạng thái chỉ đọc prefix và các trạng thái hiện tại hoặc trước đó. Vector của khung cuối dự đoán 10 waypoint, cũng là điểm đọc đầu ra của Transformer Phase 4.
+
+Tập train dùng trọng số `count(lớp)^(-0,5)` cho mỗi cửa sổ, lấy mẫu có hoàn lại. Cách này tăng số lượt gặp thao tác hiếm trong mỗi epoch. Câu huấn luyện được chọn lại theo seed và epoch. Val giữ nguyên câu đã chọn từ nhóm train, còn test dùng câu giữ lại. Hai tập giữ nguyên phân bố lớp. Checkpoint lưu tokenizer `word-v1`, cấu hình, thống kê chuẩn hóa và thông tin Git.
+
+Open-loop chấm ADE/FDE theo lớp gốc trên cùng quan sát và waypoint chuyên gia. Closed-loop dùng 100 seed ghép cặp, mật độ v1 và checkpoint seed 0 đã chọn trước. Tại lần suy luận đầu tiên, chương trình thử chọn một lớp theo thứ tự luân phiên và chuyển sang ứng viên tiếp theo nếu lệnh thiếu điều kiện thực hiện. Bộ kiểm tra xét vị trí cả xe trước và sau trong làn đích. Các ứng viên đã sàng lọc chưa được tính là lệnh gửi tới hệ thống.
+
+Trong 2 s phản hồi, lệnh đổi làn đạt nếu lần đổi làn đầu tiên đúng hướng, lệnh tăng hoặc giảm tốc đạt nếu chênh ít nhất 1 m/s theo hướng yêu cầu, và lệnh giữ làn cần giữ nguyên làn trong cả cửa sổ. Mỗi episode dài tối đa 6 s. Sau cửa sổ, mô hình ngôn ngữ nhận `KEEP_LANE`. Va chạm được tính trong toàn episode. Lệnh thật bị từ chối được ghi lý do và thay bằng `KEEP_LANE` trước suy luận.
+
+Ở chế độ ngẫu nhiên, open-loop chọn một lớp khác nhãn gốc, còn closed-loop chọn một lớp khác trong nhóm khả thi. Chế độ prefix rỗng cấp tensor toàn `[PAD]` với mặt nạ toàn `False` sau khi lệnh gốc đã được xác thực. Đối chứng dùng checkpoint Transformer Phase 4. Khi chấm tuân thủ, cả bốn chế độ đều dùng lệnh yêu cầu ban đầu làm mục tiêu.
+
+Đặt `HWIL_DATA_ROOT` và chạy ở thư mục gốc sau khi kích hoạt môi trường Python. Dùng thư mục đầu ra mới để giữ nguyên các checkpoint có sẵn.
+
+```powershell
+$runs = Join-Path $env:HWIL_DATA_ROOT 'runs/phase7b-windows-compact'
+foreach ($seed in 0..2) {
+    python scripts/train.py --config configs/model_transformer_language.yaml --seed $seed --runs-dir $runs
+}
+python scripts/eval_language.py --config configs/eval_language.yaml --runs-dir $runs --section closed
+python scripts/eval_language.py --config configs/eval_language.yaml --runs-dir $runs --section open
+```
+
+Mỗi lệnh đánh giá in đường dẫn thư mục chạy mới. Gán hai đường dẫn đó cho `$openRun` và `$closedRun` để tạo lại bảng và hình.
+
+```powershell
+python scripts/report_language.py --open-run $openRun --closed-run $closedRun
+```
+
+Bản chụp cấu hình lưu hash của split và checkpoint. Các CSV lưu từng episode, từng tình huống thử từ chối và từng nhóm ADE/FDE theo seed. [Bảng kết quả](../results/language_v1.md) · [Ghi chú học tập](learning/phase-07.md)
