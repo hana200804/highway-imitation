@@ -9,6 +9,9 @@ from torch.utils.data import DataLoader
 
 from hwil.config import Config
 from hwil.dataset import Normalizer, WindowDataset, compute_file_sha256
+from hwil.language import WordTokenizer
+from hwil.language_dataset import LanguageWindowDataset, load_language_artifacts
+from hwil.language_open_loop import score_language_split
 from hwil.split import load_split
 from hwil.train import evaluate_policy, load_checkpoint
 
@@ -43,8 +46,12 @@ def score_splits(
     return metrics
 
 
-def _held_out_loaders(
-    config: Config, data_root: Path, normalizer: Normalizer | None
+def held_out_loaders(
+    config: Config,
+    data_root: Path,
+    normalizer: Normalizer | None,
+    *,
+    tokenizer: WordTokenizer | None = None,
 ) -> tuple[dict[str, DataLoader], str]:
     version = config["data"]["version"]
     dataset_dir = data_root / "datasets" / version
@@ -55,8 +62,16 @@ def _held_out_loaders(
     ):
         raise ValueError("Checkpoint normalizer does not match the selected dataset and split.json")
 
-    split = load_split(split_path)
+    split = load_split(split_path, dataset_dir=dataset_dir)
     sequence = config["sequence"]
+    if tokenizer is not None:
+        language_dir = dataset_dir / "language"
+        saved_tokenizer, language_config = load_language_artifacts(language_dir, config, split_hash)
+        if (
+            saved_tokenizer.to_dict() != tokenizer.to_dict()
+            or language_config != config["language"]["annotations"]
+        ):
+            raise ValueError("Checkpoint language settings do not match the selected annotations")
     loaders = {}
     for name in EVAL_SPLITS:
         dataset = WindowDataset.from_split(
@@ -67,11 +82,20 @@ def _held_out_loaders(
             max_neighbors=config["data"]["neighbors"],
             normalizer=normalizer,
         )
+        if tokenizer is not None:
+            dataset = LanguageWindowDataset(
+                dataset,
+                language_dir / f"{name}.npz",
+                tokenizer,
+                language_config,
+                split=name,
+                seed=config["seed"],
+            )
         loaders[name] = DataLoader(dataset, batch_size=config["dataset"]["batch_size"])
     return loaders, split_hash
 
 
-def score_checkpoint(path: str | Path, data_root: Path) -> dict[str, float]:
+def score_checkpoint(path: str | Path, data_root: Path) -> Config:
     """Evaluate the saved model using its saved normalizer and original split."""
     model, checkpoint = load_checkpoint(path)
     config = checkpoint["run_config"]
@@ -82,13 +106,29 @@ def score_checkpoint(path: str | Path, data_root: Path) -> dict[str, float]:
         checkpoint["split_file_sha256"],
     ):
         raise ValueError("Checkpoint data provenance does not match its saved normalizer")
-    loaders, _ = _held_out_loaders(config, data_root, normalizer)
-    return score_splits(model, loaders, normalizer)
+    tokenizer = (
+        WordTokenizer.from_dict(checkpoint["tokenizer"]) if "tokenizer" in checkpoint else None
+    )
+    loaders, _ = held_out_loaders(config, data_root, normalizer, tokenizer=tokenizer)
+    if tokenizer is None:
+        return score_splits(model, loaders, normalizer)
+    per_class = {
+        split: score_language_split(model, loader, normalizer, split=split, mode="correct", seed=0)
+        for split, loader in loaders.items()
+    }
+    return {
+        **{
+            f"{split}_{key}": scores["all"][key]
+            for split, scores in per_class.items()
+            for key in ("ade_m", "fde_m")
+        },
+        "per_class": per_class,
+    }
 
 
 def score_constant_velocity(config: Config, data_root: Path) -> tuple[dict[str, float], str]:
     """Evaluate constant velocity directly on the unnormalized held-out windows."""
-    loaders, split_hash = _held_out_loaders(config, data_root, None)
+    loaders, split_hash = held_out_loaders(config, data_root, None)
     sequence = config["sequence"]
     model = ConstantVelocityPolicy(sequence["prediction_steps"], sequence["dt"])
     return score_splits(model, loaders, None), split_hash

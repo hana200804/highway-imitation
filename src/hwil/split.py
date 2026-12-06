@@ -50,6 +50,30 @@ def _normalize_episode_id(episode_id: object) -> EpisodeId:
     raise ValueError(f"Unsupported episode ID type: {type(episode_id).__name__}")
 
 
+def _episode_key(episode_id: object) -> EpisodeId:
+    value = _normalize_episode_id(episode_id)
+    if isinstance(value, str):
+        suffix = value.rsplit("_", 1)[-1]
+        if suffix.isdecimal():
+            return int(suffix)
+    return value
+
+
+def parse_episode_int_id(episode_id: EpisodeId) -> int:
+    """Return the integer identifier stored in episode windows and annotations."""
+    key = _episode_key(episode_id)
+    if not isinstance(key, int):
+        raise ValueError(f"Cannot parse integer episode_id from {episode_id!r}")
+    return key
+
+
+def episode_file(dataset_dir: Path, episode_id: EpisodeId) -> Path:
+    """Build the same episode filename for window and annotation loading."""
+    value = _normalize_episode_id(episode_id)
+    stem = value if isinstance(value, str) else f"episode_{value:06d}"
+    return dataset_dir / f"{stem}.npz"
+
+
 def _validate_seed(seed: object) -> int:
     if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or int(seed) < 0:
         raise ValueError(f"seed must be a non-negative integer, got {seed!r}")
@@ -100,7 +124,7 @@ def assert_no_leakage(split: Mapping[str, Sequence[EpisodeId]]) -> None:
         raw_items = split[name]
         if isinstance(raw_items, (str, bytes)) or not isinstance(raw_items, Sequence):
             raise ValueError(f"split[{name!r}] must be a sequence of episode IDs")
-        items = [_normalize_episode_id(item) for item in raw_items]
+        items = [_episode_key(item) for item in raw_items]
         unique = set(items)
         if len(unique) != len(items):
             raise ValueError(f"Duplicate episode IDs within split {name!r}")
@@ -114,6 +138,22 @@ def assert_no_leakage(split: Mapping[str, Sequence[EpisodeId]]) -> None:
                 raise ValueError(
                     f"Episode leakage between {first!r} and {second!r}: {', '.join(sample)}"
                 )
+
+
+def assert_episode_files_disjoint(
+    dataset_dir: Path, split: Mapping[str, Sequence[EpisodeId]]
+) -> None:
+    """Reject path aliases, including hard links with different numeric IDs."""
+    assert_no_leakage(split)
+    files: set[tuple[int, int] | Path] = set()
+    for name in SPLIT_NAMES:
+        for episode_id in split[name]:
+            path = episode_file(dataset_dir, episode_id).resolve(strict=True)
+            stat = path.stat()
+            identity = (stat.st_dev, stat.st_ino) if stat.st_ino else path
+            if identity in files:
+                raise ValueError(f"Episode file leakage at {name!r}: {path.name}")
+            files.add(identity)
 
 
 def split_episodes(
@@ -138,7 +178,7 @@ def split_episodes(
     ids = [_normalize_episode_id(ep_id) for ep_id in episode_ids]
     if not ids:
         raise ValueError("episode_ids must not be empty")
-    if len(set(ids)) != len(ids):
+    if len({_episode_key(item) for item in ids}) != len(ids):
         raise ValueError("episode_ids must contain unique episode IDs")
 
     validated_fractions = _validate_fractions(fractions)
@@ -193,8 +233,8 @@ def save_split(
     return target
 
 
-def load_split(path: str | Path) -> EpisodeSplit:
-    """Load an episode split JSON file from ``path`` and verify there is no leakage."""
+def load_split(path: str | Path, *, dataset_dir: Path | None = None) -> EpisodeSplit:
+    """Check an episode split and optionally verify that its files are distinct."""
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"Expected a JSON object in {path}")
@@ -213,5 +253,8 @@ def load_split(path: str | Path) -> EpisodeSplit:
         splits[name] = [_normalize_episode_id(item) for item in value]
 
     result = EpisodeSplit(splits, seed=seed, fractions=fractions)
-    assert_no_leakage(result)
+    if dataset_dir is None:
+        assert_no_leakage(result)
+    else:
+        assert_episode_files_disjoint(dataset_dir, result)
     return result

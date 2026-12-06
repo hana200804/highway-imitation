@@ -1,0 +1,88 @@
+"""Measure per-class displacement under controlled changes to the instruction input."""
+
+from collections.abc import Mapping
+from random import Random
+
+import numpy as np
+import torch
+from torch import Tensor, nn
+from torch.utils.data import DataLoader
+
+from hwil.config import Config
+from hwil.language import ABLATIONS, Instruction, WordTokenizer
+from hwil.language_dataset import INSTRUCTIONS, LanguageWindowDataset
+from hwil.train import TargetNormalizer
+
+
+class OpenLoopInstructions:
+    """Deterministically replace each label with another class in the same wording pool."""
+
+    def __init__(self, tokenizer: WordTokenizer, paraphrases: Config, seed: int) -> None:
+        self.rng = Random(seed)
+        self.tokens = [
+            [tokenizer.encode(phrase)[0] for phrase in paraphrases[label]] for label in INSTRUCTIONS
+        ]
+        self.alternatives = [
+            tuple(j for j in range(len(INSTRUCTIONS)) if j != i) for i in range(len(INSTRUCTIONS))
+        ]
+
+    def apply(self, batch: Mapping[str, Tensor], mode: str) -> Mapping[str, Tensor]:
+        if mode == "correct":
+            return batch
+        if mode == "no_language":
+            return {key: value for key, value in batch.items() if not key.startswith("instr_")}
+        if mode == "random":
+            tokens = torch.from_numpy(
+                np.stack(
+                    [
+                        self.rng.choice(self.tokens[self.rng.choice(self.alternatives[label])])
+                        for label in batch["instr_class"].tolist()
+                    ]
+                )
+            )
+        else:
+            tokens = torch.full_like(batch["instr_tokens"], WordTokenizer.PAD_ID)
+        return {**batch, "instr_tokens": tokens, "instr_mask": tokens != WordTokenizer.PAD_ID}
+
+
+@torch.inference_mode()
+def score_language_split(
+    model: nn.Module,
+    loader: DataLoader,
+    normalizer: TargetNormalizer,
+    *,
+    split: str,
+    mode: str,
+    seed: int,
+) -> dict[str, dict[str, float | int]]:
+    """Score errors in metres and group by the original label across all modes."""
+    dataset = loader.dataset
+    if not isinstance(dataset, LanguageWindowDataset) or mode not in ABLATIONS:
+        raise ValueError("Expected a labelled dataset and a valid instruction ablation")
+    paraphrases = dataset.language_config["paraphrases"]["held_out" if split == "test" else "train"]
+    inputs = OpenLoopInstructions(dataset.tokenizer, paraphrases, seed)
+    model.eval()
+    counts = torch.zeros(len(INSTRUCTIONS), dtype=torch.long)
+    sums = torch.zeros(len(INSTRUCTIONS), 2, dtype=torch.float64)
+    for batch in loader:
+        label = batch["instr_class"]
+        pred = normalizer.denormalize_target(model(inputs.apply(batch, mode)))
+        target = normalizer.denormalize_target(batch["target"])
+        errors = torch.linalg.vector_norm(pred - target, dim=-1)
+        counts += torch.bincount(label, minlength=len(INSTRUCTIONS))
+        sums.index_add_(0, label, torch.stack((errors.mean(-1), errors[:, -1]), dim=1).double())
+    if not counts.sum():
+        raise ValueError("The evaluation loader yielded no samples")
+
+    groups = {label.value: [i] for i, label in enumerate(INSTRUCTIONS)}
+    groups["all"] = list(range(len(INSTRUCTIONS)))
+    groups["maneuvers"] = [
+        i for i, label in enumerate(INSTRUCTIONS) if label != Instruction.KEEP_LANE
+    ]
+    scores = {}
+    for group, indices in groups.items():
+        count = int(counts[indices].sum())
+        if count:
+            ade_m, fde_m = (sums[indices].sum(dim=0) / count).tolist()
+            scores[group] = {"count": count, "ade_m": ade_m, "fde_m": fde_m}
+    return scores

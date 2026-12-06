@@ -47,6 +47,32 @@ def test_policy_output_shape_and_masked_neighbors(policy, batch):
     torch.testing.assert_close(policy(changed), original, rtol=0, atol=0)
 
 
+@torch.inference_mode()
+def test_language_trims_only_batch_wide_trailing_padding(batch):
+    model = CausalTransformerPolicy(
+        history_frames=5,
+        prediction_steps=10,
+        neighbor_hidden_dim=8,
+        d_model=16,
+        nhead=4,
+        num_layers=2,
+        dim_feedforward=32,
+        dropout=0.0,
+        language=True,
+        instruction_vocab_size=8,
+        instruction_max_length=6,
+    ).eval()
+    ids = torch.tensor([[0, 0, 0, 0, 0, 0], [5, 0, 4, 0, 0, 0], [2, 3, 0, 0, 0, 0]])
+    mask = ids != 0
+    embedded = model.instruction_embedding(ids) + model.instruction_position(torch.arange(6))
+    full = model(batch, prefix_tokens=embedded, prefix_mask=mask)
+    compact = model({**batch, "instr_tokens": ids, "instr_mask": mask})
+    torch.testing.assert_close(compact, full, atol=1e-6, rtol=1e-6)
+    empty = model({**batch, "instr_tokens": ids, "instr_mask": torch.zeros_like(mask)})
+    no_prefix = model.waypoint_head(model.encode_history(batch)[:, -1]).reshape(3, 10, 2)
+    assert torch.equal(empty, no_prefix)
+
+
 @torch.no_grad()
 def test_policy_history_dependence(policy, batch):
     if isinstance(policy, CausalTransformerPolicy):
@@ -89,3 +115,63 @@ def test_transformer_prefix_padding_and_causality(batch):
     torch.testing.assert_close(hidden[0, :-1], policy.encode_history(batch)[0, :-1])
     torch.testing.assert_close(hidden[:, :-1], changed[:, :-1], rtol=0, atol=0)
     assert not torch.allclose(hidden[:, -1], changed[:, -1])
+
+
+def test_language_preserves_phase_four_weights_and_output(batch):
+    config = {
+        "model": {
+            "type": "transformer",
+            "neighbor_hidden_dim": 8,
+            "d_model": 16,
+            "nhead": 4,
+            "num_layers": 2,
+            "dim_feedforward": 32,
+            "dropout": 0.1,
+        },
+        "sequence": {"history_frames": 5, "prediction_steps": 10},
+    }
+    torch.manual_seed(5)
+    baseline = build_model(config).eval()
+    torch.manual_seed(5)
+    config["model"]["language"] = False
+    disabled = build_model(config).eval()
+
+    assert baseline.state_dict().keys() == disabled.state_dict().keys()
+    for name, value in baseline.state_dict().items():
+        assert torch.equal(value, disabled.state_dict()[name])
+
+    mask = batch["nbr_mask"][..., None]
+    neighbors = baseline.neighbor_encoder(batch["nbr_hist"].masked_fill(~mask, 0.0))
+    pooled = neighbors.masked_fill(~mask, -torch.inf).amax(dim=2)
+    pooled = pooled.masked_fill(~mask.any(dim=2), 0.0)
+    frames = baseline.frame_projection(torch.cat((batch["ego_hist"], pooled), dim=-1))
+    tokens = frames + baseline.time_embedding(torch.arange(5))
+    causal_mask = torch.ones(5, 5, dtype=torch.bool).triu(1)
+    phase_four = baseline.waypoint_head(baseline.encoder(tokens, mask=causal_mask)[:, -1])
+    assert torch.equal(phase_four.reshape(3, 10, 2), disabled(batch))
+
+
+@torch.no_grad()
+def test_language_ids_use_prefix_and_mask(batch):
+    policy = CausalTransformerPolicy(
+        history_frames=5,
+        prediction_steps=10,
+        neighbor_hidden_dim=8,
+        d_model=16,
+        nhead=4,
+        num_layers=2,
+        dim_feedforward=32,
+        dropout=0.0,
+        language=True,
+        instruction_vocab_size=8,
+        instruction_max_length=3,
+    ).eval()
+    batch["instr_tokens"] = torch.tensor([[0, 0, 0], [2, 3, 0], [4, 2, 3]])
+    batch["instr_mask"] = batch["instr_tokens"] != 0
+    original = policy(batch)
+    changed_padding = batch["instr_tokens"].masked_fill(~batch["instr_mask"], 7)
+    assert torch.equal(policy({**batch, "instr_tokens": changed_padding}), original)
+    changed_command = batch["instr_tokens"].clone()
+    changed_command[1, 0] = 6
+    assert not torch.allclose(policy({**batch, "instr_tokens": changed_command})[1], original[1])
+    assert original.isfinite().all()

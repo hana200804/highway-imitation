@@ -1,7 +1,7 @@
 """Run closed-loop HighwayEnv rollouts and measure the ego's applied actions."""
 
 from collections import deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from math import ceil, dist, isclose
 from pathlib import Path
@@ -32,6 +32,16 @@ from hwil.data import (
 )
 from hwil.dataset import Normalizer, build_history
 from hwil.safety import SafetyLayer, SafetyReason
+
+
+class InstructionSource(Protocol):
+    """Supply episode-local instruction tensors and observe their outcome."""
+
+    def before_predict(self, env: AbstractEnv, step: int, batch: dict[str, Tensor]) -> None: ...
+
+    def after_step(self, env: AbstractEnv) -> None: ...
+
+    def metrics(self) -> Config: ...
 
 
 def load_eval_config(path: Path) -> Config:
@@ -95,8 +105,15 @@ def build_online_batch(frames: Iterable[WorldFrame], normalizer: Normalizer) -> 
 class LearnedDriver:
     """Episode-local history, safety counters, and actuator controller for one checkpoint."""
 
-    def __init__(self, config: Config, model: nn.Module, normalizer: Normalizer) -> None:
+    def __init__(
+        self,
+        config: Config,
+        model: nn.Module,
+        normalizer: Normalizer,
+        instruction_source: InstructionSource | None = None,
+    ) -> None:
         self.model = model
+        self.instruction_source = instruction_source
         self.normalizer = normalizer
         self.history: deque[WorldFrame] = deque(maxlen=config["sequence"]["history_frames"])
         self.neighbors = config["data"]["neighbors"]
@@ -118,6 +135,8 @@ class LearnedDriver:
             command = ControlCommand(0.0, 0.0)
         else:
             batch = build_online_batch(self.history, self.normalizer)
+            if self.instruction_source is not None:
+                self.instruction_source.before_predict(env, step, batch)
             started = perf_counter()
             prediction = self.model(batch)
             self.inference_ms.append((perf_counter() - started) * 1000.0)
@@ -210,11 +229,15 @@ def evaluate_episode(
     seed: int,
     policy: tuple[nn.Module, Normalizer] | None = None,
     *,
+    instruction_source: InstructionSource | None = None,
+    prepare_env: Callable[[AbstractEnv], None] | None = None,
     hook: RolloutHook | None = None,
 ) -> Config:
     """Run one seed with native IDM/MOBIL (None) or a learned waypoint policy."""
     settings = config["env"]
-    driver = LearnedDriver(config, *policy) if policy is not None else None
+    if instruction_source is not None and policy is None:
+        raise ValueError("An instruction source requires a learned policy")
+    driver = LearnedDriver(config, *policy, instruction_source) if policy is not None else None
     if hook is not None and driver is None:
         raise ValueError("A rollout hook requires a learned policy")
     dt = config["sequence"]["dt"]
@@ -230,6 +253,8 @@ def evaluate_episode(
             raise ValueError("Evaluation requires a single ego and a positive duration")
         horizon = ceil(env.config["duration"] * policy_hz)
         wrapped.reset(seed=seed)
+        if prepare_env is not None:
+            prepare_env(env)
         if driver is None:
             ego = install_idm_ego(env)
             idle = env.action_type.actions_indexes["IDLE"]
@@ -246,6 +271,8 @@ def evaluate_episode(
             if hook is not None:
                 action = hook.action(env, action)
             _, _, terminated, truncated, _ = wrapped.step(action)
+            if instruction_source is not None:
+                instruction_source.after_step(env)
             steps.append(
                 Step(
                     speed=ego.speed,
@@ -288,4 +315,5 @@ def evaluate_episode(
             "first_rejection_step": driver.first_rejection_step if driver else None,
             "last_safety_reason": driver.last_reason if driver else None,
             **_failure_context(env),
+            **(instruction_source.metrics() if instruction_source is not None else {}),
         }
