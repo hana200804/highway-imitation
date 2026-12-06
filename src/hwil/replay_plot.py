@@ -253,41 +253,40 @@ def render_snapshot_rgb(snap: FrameSnapshot) -> np.ndarray:
     ax.tick_params(labelsize=7.5)
     ax.legend(loc="lower right", fontsize=7.5, framealpha=0.9, ncol=2)
 
-    # Header HUD + safety decision badge.
+    # Keep decision and outcome in separate places so long rejection reasons fit.
     if snap.safety_reason == "EXPERT":
-        safety_str = "N/A (IDM/MOBIL)"
-        badge_text, badge_bg, badge_fg = "EXPERT", "#dbeafe", "#1e40af"
+        badge_text, badge_bg, badge_fg = "EXPERT · IDM/MOBIL", "#dbeafe", "#1e40af"
     elif snap.safety_reason == "WARMUP":
-        safety_str = "WARMUP"
         badge_text, badge_bg, badge_fg = "WARMUP", "#e2e8f0", "#334155"
     elif snap.safety_accepted:
-        safety_str = f"ACCEPTED ({snap.safety_reason})"
         badge_text, badge_bg, badge_fg = f"ACCEPTED: {snap.safety_reason}", "#dcfce7", "#166534"
     else:
-        safety_str = f"REJECTED ({snap.safety_reason}) -> fallback"
         badge_text, badge_bg, badge_fg = f"REJECTED: {snap.safety_reason}", "#fee2e2", "#991b1b"
 
-    outcome = ""
+    notes = []
+    if snap.safety_accepted is False:
+        notes.append("FALLBACK")
     if snap.post_ego.crashed:
-        outcome = "  |  CRASHED"
-        badge_text, badge_bg, badge_fg = "CRASHED!", "#dc2626", "#ffffff"
+        notes.append("CRASHED")
     elif snap.post_off_road:
-        outcome = "  |  OFF-ROAD"
+        notes.append("OFF-ROAD")
     elif snap.post_ego.speed < 0.1:
-        outcome = "  |  STANDSTILL (<0.1 m/s)"
+        notes.append("STANDSTILL (<0.1 m/s)")
 
     header_line1 = (
         f"{snap.policy_label}  |  density: {snap.density}  |  env seed: {snap.env_seed}  |  "
         f"step {snap.step:3d}/{snap.horizon}  (t = {snap.time_s:4.1f} s)"
     )
-    header_line2 = (
-        f"speed: {snap.ego.speed:.2f} → {snap.post_ego.speed:.2f} m/s  |  "
-        f"cmd: a = {snap.cmd_accel:+5.2f} m/s², steer = {snap.cmd_steer:+6.3f} rad  |  "
-        f"safety: {safety_str}{outcome}"
+    header_line2 = "  |  ".join(
+        [
+            f"speed: {snap.ego.speed:.2f} → {snap.post_ego.speed:.2f} m/s",
+            f"cmd: a = {snap.cmd_accel:+.2f} m/s², steer = {snap.cmd_steer:+.3f} rad",
+            *notes,
+        ]
     )
     fig.text(
         0.055,
-        0.925,
+        0.95,
         header_line1,
         fontsize=8.8,
         fontweight="bold",

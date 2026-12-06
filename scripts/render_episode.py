@@ -261,7 +261,8 @@ def main(argv: list[str] | None = None) -> None:
     size_kb = args.out.stat().st_size / 1024.0
     print(
         f"Rendered {num_frames} frames -> {args.out} ({size_kb:.1f} KiB) | "
-        f"steps_survived={metrics['steps_survived']} crashed={metrics['crashed']}"
+        f"steps_survived={metrics['steps_survived']} crashed={metrics['crashed']} | "
+        f"distance_m={metrics['distance_m']:.2f} fallback_count={metrics['fallback_count']}"
     )
 
 
