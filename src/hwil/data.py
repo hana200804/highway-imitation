@@ -7,7 +7,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
-from math import dist, isclose
+from math import ceil, dist, isclose
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -78,12 +78,16 @@ def collect_episode(config: Config, seed: int) -> Episode:
             raise ValueError("The simulation and policy frequencies must agree with sequence.dt")
         if env.config["controlled_vehicles"] != 1:
             raise ValueError("Collection requires a single ego vehicle")
-        wrapped.reset(seed=seed)
+        # HighwayEnv accumulates time in floats, which can add a step at exact horizons.
+        rollout = gym.wrappers.TimeLimit(
+            wrapped, max_episode_steps=ceil(env.config["duration"] * policy_hz)
+        )
+        rollout.reset(seed=seed)
         expert = install_idm_ego(env)
         idle = env.action_type.actions_indexes["IDLE"]
 
         while True:
-            _, _, terminated, truncated, _ = wrapped.step(idle)
+            _, _, terminated, truncated, _ = rollout.step(idle)
             timestamps.append(env.steps / sim_hz)
             ego_rows.append((*expert.position, expert.heading, expert.speed, *expert.velocity))
             lanes.append(expert.lane_index[2])

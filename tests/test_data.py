@@ -64,6 +64,16 @@ def test_episode_is_deterministic(tiny_config):
         np.testing.assert_array_equal(first[key], second[key])
 
 
+@pytest.mark.smoke
+def test_episode_ends_at_exact_policy_horizon(tiny_config):
+    tiny_config["env"]["config"].update(duration=30, vehicles_count=0)
+    episode = collect_episode(tiny_config, seed=0).arrays
+    assert len(episode["t"]) == 150
+    assert episode["t"][-1] == 30
+    assert episode["truncated"][-1]
+    assert not episode["truncated"][:-1].any()
+
+
 def test_collection_seeds_reject_eval_overlap():
     assert list(collection_seeds(EVAL_SEED_START - 1, 1)) == [EVAL_SEED_START - 1]
     with pytest.raises(ValueError, match="overlap the evaluation range"):
