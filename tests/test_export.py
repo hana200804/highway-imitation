@@ -245,6 +245,40 @@ def test_nan_weights_return_fallback(packaged, episode):
     assert result.fallback_command == ControlCommand(-2.0, 0.0)
 
 
+def test_nan_output_from_forward_hook_is_rejected(packaged, episode):
+    _, release, _ = packaged
+    predictor = Predictor(release)
+    history = recorded_history(episode)
+    with predictor.model.register_forward_hook(
+        lambda module, inputs, output: torch.full_like(output, torch.nan)
+    ):
+        result = predictor.predict(history, now=history["t"][-1], return_command=True)
+
+    assert not result.accepted
+    assert result.reason == PredictionReason.NAN_OR_INF
+    assert result.waypoints is None
+    assert result.command == result.fallback_command == ControlCommand(-2.0, 0.0)
+
+
+@pytest.mark.parametrize("packaged", ["transformer"], indirect=True)
+def test_extreme_finite_velocities_cannot_return_nonfinite_waypoints(packaged, episode):
+    _, release, _ = packaged
+    predictor = Predictor(release)
+    history = recorded_history(episode)
+    history["ego"][-1, 4:6] = [1e29, -1e29]
+    timestamp = history["t"][-1]
+    batch, _, _ = predictor.prepare_batch(history, timestamp)
+    assert torch.isfinite(batch["ego_hist"]).all()
+    with torch.inference_mode():
+        assert not torch.isfinite(predictor.model(batch)).all()
+
+    result = predictor.predict(history, now=timestamp)
+    assert not result.accepted
+    assert result.reason == PredictionReason.NAN_OR_INF
+    assert result.waypoints is None
+    assert result.fallback_command == ControlCommand(-2.0, 0.0)
+
+
 @pytest.mark.parametrize(
     ("first_waypoint", "reason"),
     [
