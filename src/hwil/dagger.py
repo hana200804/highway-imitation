@@ -1,14 +1,34 @@
 """DAgger expert annotations, per-step mixing, and dataset aggregation."""
 
+import json
+import logging
+from collections.abc import Iterable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from math import isclose
+from numbers import Integral
+from pathlib import Path
 from random import Random
+from tempfile import TemporaryDirectory
 
 import numpy as np
 from gymnasium import Env
 from highway_env.envs.common.abstract import AbstractEnv
 
-from hwil.data import install_idm_ego
+from hwil.config import Config, git_provenance, resolve_data_root
+from hwil.data import (
+    EVAL_SEED_START,
+    Episode,
+    WorldFrame,
+    capture_world_frame,
+    collection_seeds,
+    install_idm_ego,
+)
+from hwil.dataset import load_dataset_metadata
+
+BASE_VERSION = "v1"
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -91,3 +111,273 @@ def mixed_action[T](
     if not 0.0 <= beta <= 1.0:
         raise ValueError("beta must be in [0, 1]")
     return expert_action if rng.random() < beta else learner_action
+
+
+def iteration_seeds(iteration: int, seed_start: int, episodes_per_iteration: int) -> range:
+    """Allocate a distinct contiguous seed block to each DAgger iteration starting at one."""
+    if iteration < 1 or seed_start < 0:
+        raise ValueError("Require a positive DAgger iteration and nonnegative seed start")
+    start = seed_start + (iteration - 1) * episodes_per_iteration
+    return collection_seeds(start, episodes_per_iteration)
+
+
+def _dataset_version(iteration: int) -> str:
+    return f"{BASE_VERSION}-dagger{iteration}" if iteration else BASE_VERSION
+
+
+def _validate_seeds(seeds: Iterable[int], used: set[int]) -> tuple[int, ...]:
+    seeds = tuple(seeds)
+    if any(isinstance(seed, bool) or not isinstance(seed, Integral) for seed in seeds):
+        raise ValueError("Collection seeds must be integers")
+    seeds = tuple(map(int, seeds))
+    if not seeds or len(set(seeds)) != len(seeds):
+        raise ValueError("Collection seeds must be nonempty and unique within an iteration")
+    for seed in seeds:
+        collection_seeds(seed, 1)
+    overlap = set(seeds) & used
+    if overlap:
+        raise ValueError(f"Collection seeds overlap an earlier dataset: {sorted(overlap)}")
+    return seeds
+
+
+def _load_lineage(root: Path, iteration: int) -> tuple[dict[str, Config], set[int]]:
+    if iteration < 0:
+        raise ValueError("iteration must be nonnegative")
+    metadata = {}
+    used: set[int] = set()
+    for index in range(iteration + 1):
+        version = _dataset_version(index)
+        info = load_dataset_metadata(root / "datasets" / version)
+        if info["version"] != version:
+            raise ValueError(f"Expected dataset metadata for {version!r}")
+        if index and (info["iteration"], info["parent_version"]) != (
+            index,
+            _dataset_version(index - 1),
+        ):
+            raise ValueError(f"Invalid DAgger lineage for {version!r}")
+        # Include every attempted seed, even when the original v1 collector dropped its episode.
+        seeds = _validate_seeds((entry["seed"] for entry in info["episodes"]), used)
+        used.update(seeds)
+        metadata[version] = info
+    return metadata, used
+
+
+@dataclass
+class _RecordedFrame:
+    timestamp: float
+    frame: WorldFrame
+    lane_index: int
+    label: ExpertLabel | None
+    crashed: bool
+    terminated: bool
+    truncated: bool
+    off_road: bool
+
+
+@dataclass
+class _Recording:
+    seed: int
+    env: AbstractEnv
+    env_config: Config
+    frames: list[_RecordedFrame]
+
+
+def _pack_frames(frames: Sequence[_RecordedFrame], horizon: int) -> dict[str, np.ndarray]:
+    empty_future = np.zeros((horizon, 6), dtype=np.float32)
+    empty_action = np.zeros(2, dtype=np.float32)
+    return {
+        "t": np.asarray([item.timestamp for item in frames], dtype=np.float64),
+        "step": np.arange(1, len(frames) + 1, dtype=np.int32),
+        "ego": np.stack([item.frame.ego for item in frames]),
+        "ego_lane_index": np.asarray([item.lane_index for item in frames], dtype=np.int32),
+        "expert_action": np.stack(
+            [item.label.action if item.label is not None else empty_action for item in frames]
+        ),
+        "neighbors": np.stack([item.frame.neighbors for item in frames]),
+        "neighbor_mask": np.stack([item.frame.neighbor_mask for item in frames]),
+        "crashed": np.asarray([item.crashed for item in frames], dtype=np.bool_),
+        "terminated": np.asarray([item.terminated for item in frames], dtype=np.bool_),
+        "truncated": np.asarray([item.truncated for item in frames], dtype=np.bool_),
+        "off_road": np.asarray([item.off_road for item in frames], dtype=np.bool_),
+        "expert_future": np.stack(
+            [item.label.future if item.label is not None else empty_future for item in frames]
+        ),
+        "expert_future_valid": np.asarray(
+            [item.label is not None and item.label.valid for item in frames], dtype=np.bool_
+        ),
+    }
+
+
+class DaggerRecorder:
+    """Record one iteration from a live runner and publish its completed episodes atomically."""
+
+    def __init__(
+        self,
+        data_root: str | Path | None = None,
+        *,
+        iteration: int,
+        beta: float,
+        policy_checkpoint: str | Path,
+        seeds: Iterable[int],
+        neighbors: int = 8,
+        prediction_steps: int = 10,
+        dt: float = 0.2,
+        repo_dir: str | Path = ".",
+    ) -> None:
+        if iteration < 1 or not 0 <= beta <= 1:
+            raise ValueError("Require a positive iteration and beta in [0, 1]")
+        if min(neighbors, prediction_steps) < 1 or not np.isfinite(dt) or dt <= 0:
+            raise ValueError("Require positive neighbors, prediction_steps, and finite dt")
+        root = Path(data_root) if data_root is not None else resolve_data_root()
+        self.version = _dataset_version(iteration)
+        self.directory = root / "datasets" / self.version
+        if self.directory.exists():
+            raise FileExistsError(f"Dataset already exists: {self.directory}")
+        _, prior_seeds = _load_lineage(root, iteration - 1)
+        self.seeds = _validate_seeds(seeds, prior_seeds)
+        self.iteration = iteration
+        self.beta = beta
+        self.policy_checkpoint = str(Path(policy_checkpoint).expanduser().resolve())
+        self.neighbors = neighbors
+        self.prediction_steps = prediction_steps
+        self.dt = dt
+        self.repo_dir = Path(repo_dir)
+        self._episodes: dict[int, Episode] = {}
+        self._active: _Recording | None = None
+
+    def start_episode(self, seed: int, env: Env) -> None:
+        """Bind the already-reset environment for this episode."""
+        if self._active is not None:
+            raise RuntimeError("Finish the active episode before starting another")
+        if seed not in self.seeds or seed in self._episodes:
+            raise ValueError(f"Undeclared or already-recorded seed: {seed}")
+        live = env.unwrapped
+        policy_hz = live.config["policy_frequency"]
+        sim_hz = live.config["simulation_frequency"]
+        if (
+            policy_hz <= 0
+            or sim_hz <= 0
+            or sim_hz % policy_hz
+            or not isclose(self.dt, 1 / policy_hz)
+        ):
+            raise ValueError("The simulation and policy frequencies must agree with recorder dt")
+        if len(live.controlled_vehicles) != 1:
+            raise ValueError("DAgger recording requires a single ego vehicle")
+        settings = {"id": live.spec.id if live.spec else None, "config": deepcopy(live.config)}
+        self._active = _Recording(seed, live, settings, [])
+
+    def record_frame(
+        self,
+        *,
+        terminated: bool = False,
+        truncated: bool = False,
+        label: ExpertLabel | None = None,
+    ) -> ExpertLabel | None:
+        """Capture the current anchor and return its label for per-step action mixing."""
+        if self._active is None:
+            raise RuntimeError("Start an episode before recording a frame")
+        live, frames = self._active.env, self._active.frames
+        ego = live.vehicle
+        timestamp = live.steps / live.config["simulation_frequency"]
+        if frames:
+            prev = frames[-1]
+            if prev.crashed or prev.terminated or prev.truncated:
+                raise RuntimeError("Cannot record a frame after the terminal frame")
+            if not isclose(timestamp - prev.timestamp, self.dt, abs_tol=1e-9):
+                raise ValueError("Recorded frames must be consecutive policy steps")
+
+        if ego.crashed:
+            label = None
+        else:
+            label = expert_label(live, self.prediction_steps) if label is None else label
+            future = np.array(label.future, dtype=np.float32, copy=True)
+            action = np.array(label.action, dtype=np.float32, copy=True)
+            if future.shape != (self.prediction_steps, 6) or action.shape != (2,):
+                raise ValueError("Expected expert future shape (N, 6) and action shape (2,)")
+            if not np.isfinite(future).all() or not np.isfinite(action).all():
+                raise ValueError("Expert future and action must be finite")
+            label = ExpertLabel(future, action, bool(label.valid))
+        frames.append(
+            _RecordedFrame(
+                timestamp,
+                capture_world_frame(live, self.neighbors),
+                int(ego.lane_index[2]),
+                label,
+                bool(ego.crashed),
+                bool(terminated),
+                bool(truncated),
+                not ego.on_road,
+            )
+        )
+        return label
+
+    def end_episode(self) -> None:
+        """Keep the completed episode, including its final crash frame if present."""
+        if self._active is None or not self._active.frames:
+            raise RuntimeError("No recorded episode to finish")
+        active = self._active
+        arrays = _pack_frames(active.frames, self.prediction_steps)
+        self._episodes[active.seed] = Episode(arrays, active.env_config)
+        if arrays["crashed"].any():
+            LOGGER.warning("Keeping DAgger crash in %s episode seed %s", self.version, active.seed)
+        self._active = None
+
+    def save(self) -> Path:
+        """Write a new dataset version after every declared episode is finished."""
+        if self._active is not None or set(self._episodes) != set(self.seeds):
+            raise RuntimeError("Finish all declared episodes before publishing the dataset")
+        if self.directory.exists():
+            raise FileExistsError(f"Dataset already exists: {self.directory}")
+        episodes = []
+        counts = {
+            "collected": len(self.seeds),
+            "kept": len(self.seeds),
+            "dropped": 0,
+            "crash_episodes": 0,
+            "frames": 0,
+            "labelled_frames": 0,
+        }
+        with TemporaryDirectory(prefix=f".{self.version}-", dir=self.directory.parent) as temp:
+            staging = Path(temp)
+            for seed in self.seeds:
+                episode = self._episodes[seed]
+                episode_id = f"episode_{seed:06d}"
+                filename = f"{episode_id}.npz"
+                np.savez_compressed(staging / filename, **episode.arrays)
+                crashed = bool(episode.arrays["crashed"].any())
+                num_frames = len(episode.arrays["t"])
+                label_count = int(episode.arrays["expert_future_valid"].sum())
+                counts["crash_episodes"] += crashed
+                counts["frames"] += num_frames
+                counts["labelled_frames"] += label_count
+                episodes.append(
+                    {
+                        "episode_id": episode_id,
+                        "seed": seed,
+                        "env_config": episode.env_config,
+                        "num_frames": num_frames,
+                        "labelled_frames": label_count,
+                        "crashed": crashed,
+                        "drop_reason": None,
+                        "file": filename,
+                    }
+                )
+            metadata = {
+                "version": self.version,
+                "parent_version": _dataset_version(self.iteration - 1),
+                "iteration": self.iteration,
+                "beta": self.beta,
+                "policy_checkpoint": self.policy_checkpoint,
+                "seeds": list(self.seeds),
+                "eval_seed_start": EVAL_SEED_START,
+                "git": git_provenance(self.repo_dir),
+                "created_at": datetime.now(UTC).isoformat(),
+                "sequence": {"prediction_steps": self.prediction_steps, "dt": self.dt},
+                "counts": counts,
+                "episodes": episodes,
+            }
+            (staging / "metadata.json").write_text(
+                json.dumps(metadata, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+            )
+            staging.rename(self.directory)
+        return self.directory
