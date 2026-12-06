@@ -35,14 +35,18 @@ def resolve_data_root() -> Path:
     return Path(os.environ.get("HWIL_DATA_ROOT") or "data").expanduser().resolve()
 
 
-def save_run_config(config: Config, run_dir: str | Path, *, repo_dir: str | Path = ".") -> Path:
-    """Save the effective settings and Git provenance to run_dir/config.yaml."""
+def git_provenance(repo_dir: str | Path = ".") -> Config:
+    """Read the current commit and working-tree state."""
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo_dir, text=True).strip()
     status = subprocess.check_output(
         ["git", "status", "--porcelain", "--untracked-files=normal"], cwd=repo_dir, text=True
     )
-    snapshot = {"config": config, "git": {"commit": commit, "dirty": bool(status.strip())}}
+    return {"commit": commit, "dirty": bool(status.strip())}
 
+
+def save_run_config(config: Config, run_dir: str | Path, *, repo_dir: str | Path = ".") -> Path:
+    """Save the effective settings and Git provenance to run_dir/config.yaml."""
+    snapshot = {"config": config, "git": git_provenance(repo_dir)}
     path = Path(run_dir) / "config.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(snapshot, sort_keys=False), encoding="utf-8")
