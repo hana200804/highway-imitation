@@ -143,7 +143,7 @@ Trong phỏng vấn kỹ thuật, nhà tuyển dụng hiếm khi chỉ hỏi *"b
 
 - **Vấn đề nếu đưa dữ liệu/checkpoint vào Git:** Các tệp quỹ đạo `.npz` và trọng số mạng `.pt` là tệp nhị phân lớn. Đưa vào Git sẽ làm phình thư mục `.git` vĩnh viễn (kể cả khi xoá ở commit sau, dữ liệu vẫn nằm trong lịch sử) và chạm giới hạn tệp của GitHub.
 - **Vì sao dùng biến môi trường `$HWIL_DATA_ROOT` thay vì gán cứng `./data`?**
-  - Khi phát triển theo nhiều nhánh / nhiều *git worktree* song song (ví dụ `feat-01-setup`, `feat-02-data`...), đặt `HWIL_DATA_ROOT=/home/hau/orca/workspaces/highway-imitation/hwil-data` giúp mọi nhánh trỏ chung về một kho dữ liệu duy nhất ngoài cây mã nguồn mà không phải copy hàng trăm MB qua lại.
+  - Khi phát triển theo nhiều nhánh / nhiều *git worktree* song song (ví dụ `feat-01-setup`, `feat-02-data`...), đặt `HWIL_DATA_ROOT=~/hwil-data` giúp mọi nhánh trỏ chung về một kho dữ liệu duy nhất ngoài cây mã nguồn mà không phải copy hàng trăm MB qua lại.
   - Nếu người dùng mới clone repo về máy cá nhân mà chưa đặt biến môi trường, hàm `resolve_data_root()` ([`src/hwil/config.py`](../../src/hwil/config.py#L33-L35)) tự động rơi về `./data` (đã được chặn sẵn bởi `/data/` trong [`.gitignore`](../../.gitignore)), đảm bảo chạy được ngay lập tức (*zero-config fallback*).
 - **Phương án thay thế:** *Git LFS* hoặc *DVC* (tốn băng thông/cấu hình remote storage không cần thiết cho bài toán có thể tự sinh lại dữ liệu chuyên gia từ `seed` chỉ trong vài phút trên CPU).
 
