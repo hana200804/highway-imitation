@@ -1,0 +1,218 @@
+"""Run closed-loop HighwayEnv rollouts and measure the ego's applied actions."""
+
+from collections import deque
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from math import ceil, dist, isclose
+from statistics import mean
+from time import perf_counter
+
+import gymnasium as gym
+import numpy as np
+import torch
+from highway_env.envs.common.abstract import AbstractEnv
+from highway_env.envs.common.action import ContinuousAction
+from torch import Tensor, nn
+
+from hwil.config import Config
+from hwil.controller import ControlCommand, PurePursuitController, to_env_action
+from hwil.data import EVAL_SEED_START, WorldFrame, capture_world_frame, install_idm_ego
+from hwil.dataset import Normalizer, build_history
+from hwil.safety import SafetyLayer, SafetyReason
+
+
+def held_out_seeds(start: int, count: int, data_seeds: Iterable[int]) -> range:
+    """Validate a reserved evaluation range against every attempted collection seed."""
+    if start < EVAL_SEED_START or count < 1:
+        raise ValueError(
+            f"Evaluation requires positive episode count and seeds >= {EVAL_SEED_START}"
+        )
+    seeds = range(start, start + count)
+    overlap = set(data_seeds).intersection(seeds)
+    if overlap:
+        raise ValueError(f"Evaluation seeds overlap data collection seeds: {sorted(overlap)}")
+    return seeds
+
+
+def build_online_batch(frames: Iterable[WorldFrame], normalizer: Normalizer) -> dict[str, Tensor]:
+    """Use the dataset's history transform and normalization for a batch of one."""
+    ego, neighbors, masks = zip(
+        *((frame.ego, frame.neighbors, frame.neighbor_mask) for frame in frames)
+    )
+    inputs = build_history(np.stack(ego), np.stack(neighbors), np.stack(masks))
+    normalized = normalizer.normalize_batch(inputs)
+    return {key: torch.from_numpy(value).unsqueeze(0) for key, value in normalized.items()}
+
+
+class LearnedDriver:
+    """Episode-local history, safety counters, and actuator controller for one checkpoint."""
+
+    def __init__(self, config: Config, model: nn.Module, normalizer: Normalizer) -> None:
+        self.model = model
+        self.normalizer = normalizer
+        self.history: deque[WorldFrame] = deque(maxlen=config["sequence"]["history_frames"])
+        self.neighbors = config["data"]["neighbors"]
+        self.controller = PurePursuitController.from_config(config)
+        self.safety = SafetyLayer.from_config(config)
+        self.warmup_steps = 0
+        self.inference_ms: list[float] = []
+        self.obs_age_ms: list[float] = []
+        self.last_reason: str | None = None
+        self.first_rejection_step: int | None = None
+
+    @torch.inference_mode()
+    def act(self, env: AbstractEnv, step: int) -> np.ndarray:
+        obs_timestamp = perf_counter()
+        self.history.append(capture_world_frame(env, self.neighbors))
+        if len(self.history) < self.history.maxlen:
+            self.warmup_steps += 1
+            self.last_reason = "WARMUP"
+            command = ControlCommand(0.0, 0.0)
+        else:
+            batch = build_online_batch(self.history, self.normalizer)
+            started = perf_counter()
+            prediction = self.model(batch)
+            self.inference_ms.append((perf_counter() - started) * 1000.0)
+            waypoints = self.normalizer.denormalize_target(prediction)[0].numpy()
+            now = perf_counter()
+            self.obs_age_ms.append((now - obs_timestamp) * 1000.0)
+            speed = env.vehicle.speed
+            decision = self.safety.check(waypoints, obs_timestamp, now, speed)
+            self.last_reason = decision.reason.value
+            if decision.accepted:
+                command = self.controller.step(waypoints, speed)
+            else:
+                if self.first_rejection_step is None:
+                    self.first_rejection_step = step
+                self.controller.reset()
+                command = decision.fallback
+        return to_env_action(*command, env.action_type)
+
+
+@dataclass(frozen=True)
+class Step:
+    """The ego state after a policy step and the last physical action applied in it."""
+
+    speed: float
+    acceleration: float
+    steering: float
+    distance: float
+    off_road: bool
+    lane_changed: bool
+
+
+def _control_metrics(steps: Sequence[Step], dt: float) -> Config:
+    adjacent = list(zip(steps, steps[1:]))
+    return {
+        "steps_survived": len(steps),
+        "distance_m": sum(s.distance for s in steps),
+        "mean_speed_mps": mean(s.speed for s in steps),
+        "mean_abs_jerk_mps3": (
+            mean(abs(b.acceleration - a.acceleration) / dt for a, b in adjacent)
+            if adjacent
+            else 0.0
+        ),
+        "mean_abs_steering_rate_radps": (
+            mean(abs(b.steering - a.steering) / dt for a, b in adjacent) if adjacent else 0.0
+        ),
+        "off_road_steps": sum(s.off_road for s in steps),
+        "lane_changes": sum(s.lane_changed for s in steps),
+    }
+
+
+def _failure_context(env: AbstractEnv) -> Config:
+    ego = env.vehicle
+    _, lateral = ego.lane.local_coordinates(ego.position)
+    result = {
+        "final_on_road": ego.on_road,
+        "final_speed_mps": ego.speed,
+        "final_lane": ego.lane_index[2],
+        "final_lane_offset_m": lateral,
+        "final_heading_rad": ego.heading,
+        "nearest_crashed_dx_m": None,
+        "nearest_crashed_dy_m": None,
+        "nearest_crashed_speed_mps": None,
+    }
+    if ego.crashed:
+        nearest = min(
+            (other for other in env.road.vehicles if other is not ego and other.crashed),
+            key=lambda other: dist(ego.position, other.position),
+            default=None,
+        )
+        if nearest is not None:
+            dx, dy = nearest.position - ego.position
+            result.update(
+                nearest_crashed_dx_m=dx,
+                nearest_crashed_dy_m=dy,
+                nearest_crashed_speed_mps=nearest.speed,
+            )
+    return result
+
+
+def evaluate_episode(
+    config: Config, seed: int, policy: tuple[nn.Module, Normalizer] | None = None
+) -> Config:
+    """Run one seed with native IDM/MOBIL (None) or a learned waypoint policy."""
+    settings = config["env"]
+    driver = LearnedDriver(config, *policy) if policy is not None else None
+    dt = config["sequence"]["dt"]
+    steps: list[Step] = []
+
+    with gym.make(settings["id"], config=settings["config"]) as wrapped:
+        env = wrapped.unwrapped
+        policy_hz = env.config["policy_frequency"]
+        sim_hz = env.config["simulation_frequency"]
+        if policy_hz <= 0 or sim_hz % policy_hz or not isclose(dt, 1 / policy_hz):
+            raise ValueError("Simulation and policy frequencies must agree with sequence.dt")
+        if env.config["controlled_vehicles"] != 1 or env.config["duration"] <= 0:
+            raise ValueError("Evaluation requires a single ego and a positive duration")
+        horizon = ceil(env.config["duration"] * policy_hz)
+        wrapped.reset(seed=seed)
+        if driver is None:
+            ego = install_idm_ego(env)
+            idle = env.action_type.actions_indexes["IDLE"]
+        else:
+            ego = env.vehicle
+            if not isinstance(env.action_type, ContinuousAction):
+                raise ValueError("Learned policy requires ContinuousAction")
+
+        position, lane = ego.position.copy(), ego.lane_index
+        for step in range(1, horizon + 1):
+            action = idle if driver is None else driver.act(env, step)
+            _, _, terminated, truncated, _ = wrapped.step(action)
+            steps.append(
+                Step(
+                    speed=ego.speed,
+                    acceleration=ego.action["acceleration"],
+                    steering=ego.action["steering"],
+                    distance=dist(position, ego.position),
+                    off_road=not ego.on_road,
+                    lane_changed=ego.lane_index != lane,
+                )
+            )
+            if terminated or truncated or ego.crashed:
+                break
+            position, lane = ego.position.copy(), ego.lane_index
+
+        rejected = driver.safety.rejected_checks if driver else 0
+        counts = driver.safety.counts if driver else {}
+        return {
+            "crashed": ego.crashed,
+            **_control_metrics(steps, dt),
+            "warmup_steps": driver.warmup_steps if driver else 0,
+            "safety_checks": driver.safety.total_checks if driver else 0,
+            "rejections": rejected,
+            "fallback_count": rejected,
+            **{
+                f"reject_{reason.value}": counts.get(reason, 0)
+                for reason in SafetyReason
+                if reason is not SafetyReason.OK
+            },
+            "mean_inference_ms": mean(driver.inference_ms)
+            if driver and driver.inference_ms
+            else None,
+            "mean_obs_age_ms": mean(driver.obs_age_ms) if driver and driver.obs_age_ms else None,
+            "first_rejection_step": driver.first_rejection_step if driver else None,
+            "last_safety_reason": driver.last_reason if driver else None,
+            **_failure_context(env),
+        }
