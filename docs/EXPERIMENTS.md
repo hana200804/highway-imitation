@@ -111,3 +111,15 @@ Tạo lại bảng Markdown, CSV và biểu đồ từ sáu thư mục chạy.
 ```sh
 .venv/bin/python scripts/aggregate_open_loop.py
 ```
+
+### EXP-08 — Gán nhãn chỉ dẫn cho dữ liệu v1
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-06 |
+| **Giả thuyết** | Gán được nhãn cho toàn bộ cửa sổ của phân chia v1. `KEEP_LANE` sẽ chiếm đa số vì phần lớn cửa sổ ít đổi làn và có thay đổi tốc độ nhỏ. |
+| **Config** | `configs/language.yaml` tại commit `da2e083`, seed 42, ngưỡng tăng và giảm tốc đều 1 m/s, độ dài token tối đa 12. Cửa sổ dùng K=5 và N=10 từ `configs/dataset_v1.yaml`. |
+| **Phiên bản dữ liệu** | `v1`, dùng phân chia theo episode từ EXP-03. |
+| **Lệnh chạy** | Đặt `HWIL_DATA_ROOT` tới thư mục chứa `datasets/v1` rồi chạy `.venv/bin/python scripts/label_instructions.py --config configs/language.yaml`. |
+| **Kết quả** | Gán nhãn 35.904 cửa sổ trong 0,502 s. Có 25.160 cửa sổ train, 5.440 val và 5.304 test. `KEEP_LANE` chiếm lần lượt 93,17%, 93,11% và 92,19%. Từ vựng có 31 mục, gồm hai token đặc biệt. [Bảng phân bố theo lớp](../results/language_v1_labels.md) |
+| **Kết luận** | Cả năm nhãn đều xuất hiện trong từng tập, với tỷ lệ giữ làn vượt 92%. Ở Phase 7B, thử lấy mẫu theo trọng số nghịch đảo căn bậc hai của tần suất trên train, giữ phân bố val/test và đo mức tuân thủ theo từng lớp. |
