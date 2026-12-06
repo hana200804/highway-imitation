@@ -274,7 +274,6 @@ def build_episode_windows(
     ego_hist_feat, nbr_hist_feat = _transform_history(
         ego[hist_indices], neighbors[hist_indices], nbr_mask_win
     )
-
     # Both recorded expert motion and cloned futures are expressed at the live anchor pose.
     anchor_xy = ego[t_indices, 0:2]
     anchor_heading = ego[t_indices, 2]
