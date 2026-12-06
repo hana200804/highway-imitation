@@ -1,14 +1,22 @@
-"""Package CPU waypoint policies and their inference configuration."""
+"""Package and run CPU waypoint policies with the training input contract."""
 
 import json
 import logging
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
+from math import isfinite
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
+from time import perf_counter_ns, time
+from typing import Any
 
+import numpy as np
 import torch
 import yaml
+from numpy.typing import NDArray
 from torch import nn
 
 from hwil.config import Config, load_config
@@ -16,6 +24,7 @@ from hwil.dataset import (
     EGO_FEATURE_DIM,
     NBR_FEATURE_DIM,
     Normalizer,
+    build_window,
     compute_file_sha256,
 )
 from hwil.models import build_model
@@ -27,6 +36,9 @@ DEFAULT_DT_TOLERANCE_S = 0.001
 LOGGER = logging.getLogger(__name__)
 _REQUIRED_FILES = {"model.pt", "config.yaml", "normalizer.json", "tokenizer.json"}
 _SCRIPT_FILE = "model.torchscript.pt"
+_FRAME_FIELDS = ("t", "ego", "neighbors", "neighbor_mask")
+_MODEL_INPUTS = ("ego_hist", "nbr_hist", "nbr_mask")
+type History = Mapping[str, Any] | Sequence[Mapping[str, Any]] | np.ndarray
 
 
 def _dynamic_quantize(model: nn.Module) -> nn.Module:
@@ -175,3 +187,217 @@ def _load_release(directory: Path) -> tuple[nn.Module, Config, Normalizer, Confi
         raise ValueError(f"Unsupported quantization: {manifest['quantization']!r}")
     model.load_state_dict(torch.load(directory / "model.pt", map_location="cpu", weights_only=True))
     return model, config, normalizer, manifest
+
+
+class PredictionReason(StrEnum):
+    OK = "OK"
+    WRONG_HISTORY_LENGTH = "WRONG_HISTORY_LENGTH"
+    BAD_SHAPE = "BAD_SHAPE"
+    BAD_DTYPE = "BAD_DTYPE"
+    NON_FINITE = "NON_FINITE"
+    NON_MONOTONIC_TIMESTAMPS = "NON_MONOTONIC_TIMESTAMPS"
+    BAD_TIMESTEP = "BAD_TIMESTEP"
+    INVALID_CLOCK = "INVALID_CLOCK"
+    FUTURE_TIMESTAMP = "FUTURE_TIMESTAMP"
+    STALE_INPUT = "STALE_INPUT"
+
+
+class PredictionInputError(ValueError):
+    """An invalid history supplied to the inference preprocessing API."""
+
+    def __init__(
+        self,
+        reason: PredictionReason,
+        detail: str,
+        timestamp: float | None = None,
+        observation_age_s: float | None = None,
+    ) -> None:
+        super().__init__(detail)
+        self.reason = reason
+        self.timestamp = timestamp
+        self.observation_age_s = observation_age_s
+
+
+@dataclass(frozen=True)
+class Prediction:
+    waypoints: NDArray[np.float32] | None
+    timestamp: float | None
+    observation_age_s: float | None
+    latency_ms: float
+    accepted: bool
+    reason: PredictionReason
+    detail: str | None = None
+
+
+class Predictor:
+    """Load a packaged CPU policy and predict waypoints from raw world-frame observations."""
+
+    def __init__(
+        self,
+        release_dir: str | Path,
+        *,
+        max_age_s: float | None = None,
+        dt_tolerance_s: float | None = None,
+    ) -> None:
+        self.model, self.config, self.normalizer, self.manifest = _load_release(Path(release_dir))
+        sequence = self.config["sequence"]
+        self.history_frames = int(sequence["history_frames"])
+        self.prediction_steps = int(sequence["prediction_steps"])
+        self.dt = float(sequence["dt"])
+        self.max_neighbors = int(self.config["data"]["neighbors"])
+        settings = self.config["inference"]
+        self.max_age_s = settings["max_age_s"] if max_age_s is None else max_age_s
+        self.dt_tolerance_s = (
+            settings["dt_tolerance_s"] if dt_tolerance_s is None else dt_tolerance_s
+        )
+        if not isfinite(self.max_age_s) or self.max_age_s < 0:
+            raise ValueError("max_age_s must be finite and non-negative")
+        if not (isfinite(self.dt) and 0 <= self.dt_tolerance_s < self.dt):
+            raise ValueError("dt_tolerance_s must be non-negative and smaller than dt")
+
+    def _check_length(self, length: int) -> None:
+        if length != self.history_frames:
+            raise PredictionInputError(
+                PredictionReason.WRONG_HISTORY_LENGTH,
+                f"Expected {self.history_frames} history frames, got {length}",
+            )
+
+    def _history_arrays(self, history: History) -> dict[str, np.ndarray]:
+        try:
+            if isinstance(history, Mapping) or (
+                isinstance(history, np.ndarray) and history.dtype.names is not None
+            ):
+                arrays = {name: np.asarray(history[name]) for name in _FRAME_FIELDS}
+            else:
+                self._check_length(len(history))
+                arrays = {
+                    name: np.asarray([frame[name] for frame in history]) for name in _FRAME_FIELDS
+                }
+        except PredictionInputError:
+            raise
+        except (KeyError, TypeError, ValueError, IndexError) as exc:
+            raise PredictionInputError(
+                PredictionReason.BAD_SHAPE,
+                "Expected t, ego, neighbors, and neighbor_mask with consistent frame shapes",
+            ) from exc
+
+        k, m = self.history_frames, self.max_neighbors
+        if arrays["t"].ndim == 1:
+            self._check_length(len(arrays["t"]))
+        expected = {"t": (k,), "ego": (k, 6), "neighbors": (k, m, 5), "neighbor_mask": (k, m)}
+        for name, shape in expected.items():
+            if arrays[name].shape != shape:
+                raise PredictionInputError(
+                    PredictionReason.BAD_SHAPE,
+                    f"{name} must have shape {shape}, got {arrays[name].shape}",
+                )
+        for name in ("t", "ego", "neighbors"):
+            if arrays[name].dtype.kind not in "fiu":
+                raise PredictionInputError(
+                    PredictionReason.BAD_DTYPE, f"{name} must be real numeric"
+                )
+            if not np.isfinite(arrays[name]).all():
+                raise PredictionInputError(
+                    PredictionReason.NON_FINITE, f"{name} contains NaN or inf"
+                )
+        if arrays["neighbor_mask"].dtype != np.bool_:
+            raise PredictionInputError(
+                PredictionReason.BAD_DTYPE, "neighbor_mask must have boolean dtype"
+            )
+        return arrays
+
+    def prepare_batch(
+        self, history: History, now: float | None = None
+    ) -> tuple[dict[str, torch.Tensor], float, float]:
+        """Validate and preprocess a batch of one, or raise PredictionInputError."""
+        now = time() if now is None else now
+        if (
+            isinstance(now, bool)
+            or not isinstance(now, (float, int, np.floating, np.integer))
+            or not isfinite(now)
+        ):
+            raise PredictionInputError(PredictionReason.INVALID_CLOCK, "now must be finite seconds")
+        arrays = self._history_arrays(history)
+        times = arrays["t"].astype(np.float64, copy=False)
+        if np.any(times[1:] <= times[:-1]):
+            raise PredictionInputError(
+                PredictionReason.NON_MONOTONIC_TIMESTAMPS, "t must strictly increase"
+            )
+        if np.any(np.abs(np.diff(times) - self.dt) > self.dt_tolerance_s):
+            raise PredictionInputError(
+                PredictionReason.BAD_TIMESTEP,
+                f"Expected intervals of {self.dt} ± {self.dt_tolerance_s} seconds",
+            )
+        timestamp = float(times[-1])
+        age = float(now - timestamp)
+        if age < 0:
+            raise PredictionInputError(
+                PredictionReason.FUTURE_TIMESTAMP,
+                "now precedes the last observation timestamp",
+                timestamp,
+                age,
+            )
+        if age > self.max_age_s:
+            raise PredictionInputError(
+                PredictionReason.STALE_INPUT,
+                f"Observation age {age:.6f} s exceeds {self.max_age_s} s",
+                timestamp,
+                age,
+            )
+
+        # build_window also computes a target. These internal rows only satisfy that API.
+        # Discard the dummy target before normalization and never pass it to the model.
+        n = self.prediction_steps
+        episode = {
+            **arrays,
+            "t": np.concatenate((times, timestamp + self.dt * np.arange(1, n + 1))),
+            "ego": np.pad(arrays["ego"], ((0, n), (0, 0)), mode="edge"),
+        }
+        with np.errstate(over="ignore", invalid="ignore"):
+            window = build_window(
+                episode,
+                self.history_frames - 1,
+                history_frames=self.history_frames,
+                prediction_steps=n,
+                max_neighbors=self.max_neighbors,
+            )
+            normalized = self.normalizer.normalize_batch(
+                {key: window[key] for key in _MODEL_INPUTS}
+            )
+        if not all(np.isfinite(normalized[key]).all() for key in ("ego_hist", "nbr_hist")):
+            raise PredictionInputError(
+                PredictionReason.NON_FINITE, "Normalized input contains NaN or inf", timestamp, age
+            )
+        batch = {key: torch.from_numpy(normalized[key]).unsqueeze(0) for key in _MODEL_INPUTS}
+        return batch, timestamp, age
+
+    @torch.inference_mode()
+    def predict(
+        self, history: History, instruction: str | None = None, now: float | None = None
+    ) -> Prediction:
+        """Predict ego-frame metres. Phase 4 policies ignore the optional instruction."""
+        started = perf_counter_ns()
+        try:
+            batch, timestamp, age = self.prepare_batch(history, now)
+        except PredictionInputError as exc:
+            return Prediction(
+                None,
+                exc.timestamp,
+                exc.observation_age_s,
+                (perf_counter_ns() - started) / 1e6,
+                False,
+                exc.reason,
+                str(exc),
+            )
+        normalized = self.model(batch).squeeze(0)
+        waypoints = self.normalizer.denormalize_target(normalized).numpy()
+
+        # Phase 5 hook: pass these candidates through SafetyLayer before accepting.
+        return Prediction(
+            waypoints,
+            timestamp,
+            age,
+            (perf_counter_ns() - started) / 1e6,
+            True,
+            PredictionReason.OK,
+        )
