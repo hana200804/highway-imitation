@@ -14,6 +14,8 @@ from torch.optim import AdamW
 from torch.utils.data import DataLoader
 
 from hwil.config import Config, load_config, save_run_config
+from hwil.language import WordTokenizer
+from hwil.language_dataset import LanguageWindowDataset
 from hwil.metrics import ade, fde, l1_loss
 from hwil.models import CausalTransformerPolicy, MLPPolicy, build_model
 from hwil.seeding import set_seed
@@ -126,6 +128,11 @@ def train(
     }
     if "split_file_sha256" in normalization_stats:
         checkpoint["split_file_sha256"] = normalization_stats["split_file_sha256"]
+    dataset = train_loader.dataset
+    if config["model"].get("language"):
+        if not isinstance(dataset, LanguageWindowDataset):
+            raise ValueError("Language training requires a LanguageWindowDataset")
+        checkpoint["tokenizer"] = dataset.tokenizer.to_dict()
     best_ade = float("inf")
     best_epoch = 0
     with (run_dir / "metrics.csv").open("w", encoding="utf-8", newline="") as stream:
@@ -134,6 +141,8 @@ def train(
         writer.writeheader()
         for epoch in range(1, settings["epochs"] + 1):
             start = perf_counter()
+            if isinstance(dataset, LanguageWindowDataset):
+                dataset.set_epoch(epoch)
             train_loss = _train_epoch(model, train_loader, optimizer)
             scores = evaluate_policy(model, val_loader, normalizer)
             metrics = {f"val_{name}": value for name, value in scores.items()}
@@ -170,6 +179,14 @@ def load_checkpoint(path: str | Path) -> tuple[MLPPolicy | CausalTransformerPoli
     """Rebuild the policy in CPU evaluation mode and return it with the checkpoint payload."""
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     model = build_model(checkpoint["model_config"])
+    settings = checkpoint["model_config"]["model"]
+    if settings.get("language"):
+        tokenizer = WordTokenizer.from_dict(checkpoint["tokenizer"])
+        if (tokenizer.vocab_size, tokenizer.max_length) != (
+            settings["instruction_vocab_size"],
+            settings["instruction_max_length"],
+        ):
+            raise ValueError("Checkpoint tokenizer does not match the model dimensions")
     if type(model).__name__ != checkpoint["model_class"]:
         raise ValueError("The checkpoint model class does not match its model config")
     model.load_state_dict(checkpoint["model_state_dict"])

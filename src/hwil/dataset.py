@@ -14,6 +14,7 @@ from torch.utils.data import DataLoader, Dataset
 
 from hwil.config import Config, load_config, resolve_data_root
 from hwil.data import load_data_config
+from hwil.language_dataset import LanguageWindowDataset, load_language_artifacts
 from hwil.split import (
     SPLIT_NAMES,
     EpisodeId,
@@ -797,12 +798,29 @@ def make_dataloaders(
 
     train_generator = torch.Generator()
     train_generator.manual_seed(loader_seed)
+    sampler = None
+    if cfg.get("model", {}).get("language", False):
+        language_dir = dataset_dir / "language"
+        tokenizer, language_config = load_language_artifacts(language_dir, cfg, split_sha256)
+        datasets = {
+            name: LanguageWindowDataset(
+                dataset,
+                language_dir / f"{name}.npz",
+                tokenizer,
+                language_config,
+                split=name,
+                seed=loader_seed,
+            )
+            for name, dataset in datasets.items()
+        }
+        sampler = datasets["train"].sampler(cfg["language"]["class_sampling_power"], loader_seed)
 
     return {
         "train": DataLoader(
             datasets["train"],
             batch_size=batch_size,
-            shuffle=True,
+            shuffle=sampler is None,
+            sampler=sampler,
             generator=train_generator,
         ),
         "val": DataLoader(

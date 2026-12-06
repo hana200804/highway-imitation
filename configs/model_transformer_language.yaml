@@ -1,0 +1,8 @@
+extends: model_transformer.yaml
+model:
+  language: true
+language:
+  class_sampling_power: 0.5
+train:
+  epochs: 30
+  patience: 7

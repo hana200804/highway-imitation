@@ -1,0 +1,108 @@
+"""Join instruction annotations to trajectory windows and sample train paraphrases."""
+
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import torch
+from torch.utils.data import Dataset, WeightedRandomSampler
+
+from hwil.config import Config, load_config
+from hwil.language import Instruction, WordTokenizer
+
+if TYPE_CHECKING:
+    from hwil.dataset import WindowDataset
+
+INSTRUCTIONS = tuple(Instruction)
+
+
+def load_language_artifacts(
+    language_dir: Path, config: Config, split_hash: str
+) -> tuple[WordTokenizer, Config]:
+    snapshot = load_config(language_dir / "config.yaml")["config"]
+    if (
+        snapshot["split_file_sha256"] != split_hash
+        or snapshot["data_version"] != config["data"]["version"]
+        or snapshot["sequence"] != config["sequence"]
+    ):
+        raise ValueError("Language annotations do not match the selected split or sequence")
+    tokenizer = WordTokenizer.load(language_dir / "tokenizer.json")
+    if (
+        tokenizer.to_dict()
+        != WordTokenizer.fit(snapshot["paraphrases"]["train"], **snapshot["tokenizer"]).to_dict()
+    ):
+        raise ValueError("Tokenizer does not match the annotation training vocabulary")
+    return tokenizer, snapshot
+
+
+class LanguageWindowDataset(Dataset[dict[str, Any]]):
+    """Wrap windows with fixed evaluation text and seeded epoch-wise training text."""
+
+    def __init__(
+        self,
+        windows: "WindowDataset",
+        annotation_path: Path,
+        tokenizer: WordTokenizer,
+        config: Config,
+        *,
+        split: str,
+        seed: int,
+    ) -> None:
+        pool = config["paraphrases"]["held_out" if split == "test" else "train"]
+        with np.load(annotation_path, allow_pickle=False) as annotations:
+            if not (
+                np.array_equal(annotations["episode_id"], windows.raw_windows.episode_id)
+                and np.array_equal(annotations["t"], windows.raw_windows.t)
+            ):
+                raise ValueError(f"Language annotations misaligned with windows: {annotation_path}")
+            labels, texts = annotations["instruction"], annotations["text"]
+        if labels.shape != (len(windows),) or texts.shape != labels.shape:
+            raise ValueError(f"Invalid language annotation shapes: {annotation_path}")
+
+        self.windows = windows
+        self.normalizer = windows.normalizer
+        self.tokenizer = tokenizer
+        self.language_config = config
+        self.seed = seed
+        self.labels = np.array([INSTRUCTIONS.index(Instruction(label)) for label in labels])
+        self._phrases = [tuple(pool[label]) for label in INSTRUCTIONS]
+        if any(text not in self._phrases[label] for label, text in zip(self.labels, texts)):
+            raise ValueError(f"Annotation text outside its paraphrase pool: {annotation_path}")
+        self._tokens = [
+            torch.from_numpy(np.stack([tokenizer.encode(text)[0] for text in phrases]))
+            for phrases in self._phrases
+        ]
+        self._train = split == "train"
+        self._wording = np.array(
+            [self._phrases[label].index(text) for label, text in zip(self.labels, texts)]
+        )
+
+    def set_epoch(self, epoch: int) -> None:
+        if self._train:
+            rng = np.random.default_rng([self.seed, epoch])
+            counts = np.array([len(phrases) for phrases in self._phrases])
+            self._wording = rng.integers(counts[self.labels])
+
+    def __len__(self) -> int:
+        return len(self.windows)
+
+    def __getitem__(self, index: int) -> dict[str, Any]:
+        batch = self.windows[index]
+        label = self.labels[index]
+        tokens = self._tokens[label][self._wording[index]]
+        return {
+            **batch,
+            "instr_tokens": tokens,
+            "instr_mask": tokens != WordTokenizer.PAD_ID,
+            "instr_class": int(label),
+        }
+
+    def sampler(self, power: float, seed: int) -> WeightedRandomSampler:
+        """Assign each window weight count(class)**-power, with replacement."""
+        if not np.isfinite(power) or power < 0:
+            raise ValueError("Class sampling power must be finite and non-negative")
+        counts = np.bincount(self.labels)
+        weights = counts[self.labels].astype(float) ** -power
+        return WeightedRandomSampler(
+            weights, len(self), generator=torch.Generator().manual_seed(seed), replacement=True
+        )

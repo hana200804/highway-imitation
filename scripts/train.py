@@ -9,6 +9,7 @@ import torch
 
 from hwil.config import resolve_data_root
 from hwil.dataset import make_dataloaders
+from hwil.language_dataset import LanguageWindowDataset
 from hwil.open_loop import score_splits
 from hwil.train import load_checkpoint, load_training_config, train
 
@@ -27,8 +28,17 @@ def main() -> None:
     config["dataset"].update(batch_size=config["train"]["batch_size"], loader_seed=args.seed)
     torch.set_num_threads(config["train"]["num_threads"])
     loaders = make_dataloaders(config, data_root=data_root)
-    normalizer = loaders["train"].dataset.normalizer
-    run_dir = data_root / "runs" / model_type / f"seed{args.seed}"
+    dataset = loaders["train"].dataset
+    normalizer = dataset.normalizer
+    run_name = model_type
+    if isinstance(dataset, LanguageWindowDataset):
+        config["model"].update(
+            instruction_vocab_size=dataset.tokenizer.vocab_size,
+            instruction_max_length=dataset.tokenizer.max_length,
+        )
+        config["language"]["annotations"] = dataset.language_config
+        run_name = f"{model_type}_language_{config['data']['version']}"
+    run_dir = data_root / "runs" / run_name / f"seed{args.seed}"
 
     started = perf_counter()
     path = train(
@@ -43,7 +53,7 @@ def main() -> None:
     train_seconds = perf_counter() - started
     model, checkpoint = load_checkpoint(path)
     metrics = {
-        "model": model_type,
+        "model": run_name,
         "seed": args.seed,
         "data_version": checkpoint["data_version"],
         "split_file_sha256": checkpoint["split_file_sha256"],
