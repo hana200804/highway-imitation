@@ -37,6 +37,8 @@ Khi thêm một thí nghiệm mới vào phần **Nhật ký chi tiết** bên d
 | EXP-05 | 2026-12-06 | Transformer nhân quả dùng 5 khung sẽ giảm sai số so với MLP. | `configs/model_transformer.yaml` (`b1e8199`, seed 0–2) | `v1` | Ba lệnh trong mục EXP-05 bên dưới. | ADE/FDE kiểm thử là 0,1332 ± 0,0121 / 0,2801 ± 0,0281 m. | Giảm ADE 23,4% và FDE 20,6% so với MLP, với thời gian huấn luyện trung bình cao hơn. |
 | EXP-06 | 2026-12-06 | Sai số tích lũy khi hai mô hình tự lái trên giao thông normal. | `configs/eval_closed_loop.yaml` (`148590d`) | `v1` | Lệnh trong mục EXP-06. | Va chạm Expert 0,00%, MLP 45,33 ± 23,03%, Transformer 32,33 ± 27,65%. | ADE thấp vẫn đi kèm va chạm closed-loop. |
 | EXP-07 | 2026-12-06 | Mật độ 1,5 làm tăng độ khó closed-loop. | `configs/eval_closed_loop.yaml` (`148590d`, dense) | `v1` | Cùng lệnh EXP-06. | Va chạm Expert 0,00%, MLP 56,67 ± 1,53%, Transformer 68,33 ± 19,50%. | So sánh cả khả năng đi tiếp và tỷ lệ va chạm. |
+| EXP-08 | 2026-12-06 | Kiểm tra vòng thu thập và huấn luyện DAgger đầu tiên. | `configs/dagger.yaml` (`3e37b14`) | `v1-dagger1` | `scripts/run_dagger.py --config configs/dagger.yaml --through-iteration 1` | 39/200 episode đánh giá được ghi. | Dừng giữa đánh giá. |
+| EXP-09 | 2026-12-07 | DAgger giảm va chạm khi đổi mật độ. | `configs/dagger.yaml` (`3e37b14`) | `v1-dagger1`–`v1-dagger3` | Xem lệnh trong mục EXP-09. | Vòng cuối đạt 28,33 ± 20,50% normal và 78,67 ± 21,22% dense. | Va chạm tăng ở dense so với BC. |
 
 ## Nhật ký chi tiết
 
@@ -139,3 +141,29 @@ Tạo lại bảng Markdown, CSV và biểu đồ từ sáu thư mục chạy.
 | **Kết luận** | So cùng checkpoint, tỷ lệ va chạm của MLP seed 1 đổi từ 51,00% sang 58,00% và Transformer seed 2 từ 13,00% sang 49,00%. Quãng đường đổi từ 493,79 sang 212,24 m với MLP và từ 594,37 sang 403,74 m với Transformer. [Ba lần phát lại định tính](learning/phase-05.md#ba-tình-huống-thất-bại-có-thể-tái-hiện) |
 
 CSV từng episode, cấu hình hiệu lực và thời gian chạy nằm trong `$HWIL_DATA_ROOT/eval/closed_loop_v1_<mốc_UTC>/`. Bảng tổng hợp đo tỷ lệ va chạm trên mỗi episode và độ phân tán qua seed huấn luyện. Nhóm Expert chạy một lượt cho mỗi mật độ. Các chính sách học máy có ba lượt tại mỗi mật độ.
+
+### EXP-08 — Lượt DAgger vòng 1 dừng giữa đánh giá
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-06 |
+| **Giả thuyết** | Vòng đầu tiên có thể thu thập và huấn luyện lại Transformer trên các trạng thái đã đi qua trong mô phỏng. |
+| **Config** | `configs/dagger.yaml`, commit sạch `3e37b14`, seed thu thập 1000–1023, seed huấn luyện 0. |
+| **Phiên bản dữ liệu** | `v1` + `v1-dagger1` của lượt Linux trong gói bàn giao. |
+| **Lệnh chạy** | `.venv/bin/python scripts/run_dagger.py --config configs/dagger.yaml --through-iteration 1` |
+| **Kết quả** | Thu thập mất 109,96 s. Huấn luyện mất 137,97 s và đạt ADE val 0,1311 m ở epoch 31. Có 39/200 bản ghi đánh giá và chưa có tổng kết vòng. |
+| **Kết luận** | Đã tạo dữ liệu và checkpoint. Đánh giá dở dang nên chưa có tỷ lệ va chạm cho cả vòng. |
+
+### EXP-09 — Ba vòng DAgger và so sánh ghép cặp với Behavior Cloning
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-07 |
+| **Giả thuyết** | Dữ liệu trạng thái mà chính sách đã đi qua giúp giảm va chạm closed-loop, đặc biệt ở mật độ cao. |
+| **Config** | `configs/dagger.yaml`, commit sạch `3e37b14`. Seed thu thập 1000–1071, 24 episode/vòng. Vòng 1 và 2 huấn luyện seed 0. Vòng 3 huấn luyện seed 0–2. Mỗi mật độ đánh giá 100 seed từ 100000 đến 100099. |
+| **Phiên bản dữ liệu** | Train gộp `v1` qua `v1-dagger3`, val/test giữ nguyên từ `v1`, mốc BC lấy từ EXP-06/07. |
+| **Lệnh chạy** | Với `HWIL_DATA_ROOT` chứa v1, các checkpoint BC và CSV từng episode Phase 5, chạy `.venv/Scripts/python.exe scripts/run_dagger.py --config configs/dagger.yaml --results-dir "$env:HWIL_DAGGER_RESULTS"`. Đặt `HWIL_DAGGER_RESULTS` tới thư mục xuất báo cáo và đặt `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`. |
+| **Kết quả** | Tạo 72 episode, gồm 9 tập va chạm ở vòng cuối, và thêm 5.172 cửa sổ train. Tổng thời gian lệnh là 4.251,06 s. Ở vòng cuối, tỷ lệ va chạm normal là 28,33 ± 20,50% và dense là 78,67 ± 21,22%. Năm lượt huấn luyện mất 325,05 / 440,16 / 413,63 / 200,51 / 159,94 s theo thứ tự chạy. [Bảng theo vòng và danh sách seed ghép cặp](../results/dagger_v1.md) |
+| **Kết luận** | So với BC, vòng 3 giảm trung bình 4,00 điểm phần trăm ở mật độ thường và tăng 10,33 điểm phần trăm ở mật độ cao. Với seed huấn luyện 0, số va chạm dense tăng từ 79/100 lên 97/100 giữa vòng 1 và 2 dù ADE val giảm. Giả thuyết giảm va chạm ở mật độ cao bị bác bỏ trong lượt chạy này. |
+
+Lượt DAgger chạy trên Windows 11 và CPU Intel Core i5-11400H. Các hàng BC dùng kết quả Linux đã đo và cùng seed môi trường, cấu hình mô phỏng và phiên bản thư viện. Báo cáo lưu thời gian từng vòng, còn checkpoint và `runs/dagger_v1/run.json` lưu số liệu và nguồn gốc cấu hình.

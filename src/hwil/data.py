@@ -16,6 +16,7 @@ import gymnasium as gym
 import numpy as np
 from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.vehicle.behavior import IDMVehicle
+from highway_env.vehicle.controller import ControlledVehicle
 
 from hwil.config import Config, git_provenance, load_config
 
@@ -72,9 +73,20 @@ def collection_seeds(start: int, count: int) -> range:
 
 
 def install_idm_ego(env: AbstractEnv) -> IDMVehicle:
-    """Replace the single ego vehicle after reset, preserving its spawn state."""
+    """Replace the single ego vehicle while preserving its pose and speed."""
     original = env.vehicle
-    expert = IDMVehicle.create_from(original)
+    if isinstance(original, ControlledVehicle):
+        expert = IDMVehicle.create_from(original)
+    else:
+        # ContinuousAction creates a plain Vehicle with no desired lane or speed.
+        expert = IDMVehicle(
+            original.road,
+            original.position,
+            heading=original.heading,
+            speed=original.speed,
+            target_lane_index=original.lane_index,
+            target_speed=original.lane.speed_limit,
+        )
     # The environment reads the ego, while Road.act advances vehicles on the road.
     env.road.vehicles[env.road.vehicles.index(original)] = expert
     env.vehicle = expert

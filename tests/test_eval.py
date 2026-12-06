@@ -3,14 +3,18 @@ import json
 from collections import deque
 from copy import deepcopy
 from pathlib import Path
+from random import Random
 
+import numpy as np
 import pytest
 import torch
 
 from hwil.config import load_config
+from hwil.dagger import DaggerRecorder
+from hwil.dagger_run import DaggerRollout
 from hwil.data import WorldFrame, collect_episode, load_data_config
 from hwil.dataset import Normalizer, WindowDataset, compute_file_sha256
-from hwil.eval import build_online_batch, held_out_seeds
+from hwil.eval import build_online_batch, evaluate_episode, held_out_seeds
 from hwil.models import build_model
 from scripts.eval_closed_loop import load_eval_config, run_evaluation
 
@@ -128,3 +132,41 @@ def test_closed_loop_one_seed_six_steps_per_policy_and_traffic(tmp_path, recorde
     table = [line for line in markdown.splitlines() if line.startswith("|")]
     assert {line.count("|") for line in table} == {10}
     assert (results_dir / "figures" / "closed_loop_v1.png").is_file()
+
+
+def test_dagger_hook_retains_each_anchor_without_changing_beta_zero_trajectory(
+    tmp_path, recorded_episode
+):
+    config = load_eval_config(CONFIGS / "eval_closed_loop.yaml")
+    env = config["traffic_envs"]["normal"]
+    config["env"] = {
+        **env,
+        "config": {
+            **env["config"],
+            "duration": 1.2,
+            "vehicles_count": 3,
+            "action": config["learned_action"],
+        },
+    }
+    base = tmp_path / "datasets" / "v1"
+    base.mkdir(parents=True)
+    (base / "metadata.json").write_text(json.dumps({"version": "v1", "episodes": [{"seed": 3}]}))
+    model = build_model(
+        {
+            "model": load_config(CONFIGS / "model_mlp.yaml")["model"],
+            "sequence": config["sequence"],
+        }
+    ).eval()
+    normalizer = Normalizer.fit(WindowDataset([recorded_episode]))
+    recorder = DaggerRecorder(
+        tmp_path, iteration=1, beta=0, seeds=[1000], policy_checkpoint="example.pt", relabel_every=2
+    )
+    hook = DaggerRollout(recorder, Random(0))
+    expected = evaluate_episode(config, 1000, (model, normalizer))
+    actual = evaluate_episode(config, 1000, (model, normalizer), hook=hook)
+    for key in ("distance_m", "steps_survived", "crashed", "fallback_count"):
+        assert actual[key] == expected[key]
+    arrays = hook.episode.arrays
+    np.testing.assert_allclose(arrays["t"], np.arange(7) * 0.2)
+    assert arrays["truncated"][-1]
+    assert not arrays["expert_future_valid"][1::2].any()
