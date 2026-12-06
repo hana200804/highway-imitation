@@ -12,6 +12,6 @@ Chọn phần cứng **CPU** rồi chạy các ô từ trên xuống. Notebook t
 
 Dùng kernel Python từ `.venv` đã cài các phụ thuộc của dự án. Trỏ `HWIL_DEMO_REPO` đến checkout chứa notebook, đặt `HWIL_DEMO_USE_RELEASE=0` và để notebook tạo thư mục dữ liệu tạm hoặc cấp một `HWIL_DATA_ROOT` mới.
 
-Lượt kiểm tra trên Windows với Intel Core i5-11400H, một luồng CPU và môi trường đã cài sẵn chạy toàn bộ các ô trong **40,81 giây**. Thời gian này gồm thu dữ liệu, chia tập, huấn luyện, xuất gói, vẽ biểu đồ và chạy closed-loop. Khi chạy Colab lần đầu, thời gian còn phụ thuộc vào quá trình tải mã nguồn và cài gói.
+Lượt kiểm tra trên Windows với Intel Core i5-11400H, một luồng CPU và môi trường đã cài sẵn chạy toàn bộ các ô trong **40,81 giây**. Thời gian này gồm thu dữ liệu, chia tập, huấn luyện, xuất gói, vẽ biểu đồ và chạy closed-loop. Lượt kiểm tra riêng gồm clone từ checkout cục bộ và cài phụ thuộc vào môi trường Python mới mất **127,29 giây**. Khi chạy Colab lần đầu, thời gian còn phụ thuộc vào mạng và tài nguyên của runtime.
 
 SafetyLayer chấp nhận cửa sổ ở khung 22 của `episode_000001`. Với đồng hồ muộn, cùng cửa sổ trả `STALE_OBSERVATION`. Trong episode closed-loop seed 100000, xe đi 165,97 m, không va chạm và dùng lệnh dự phòng ở cả 46 lượt kiểm tra. Hai lượt thử ban đầu dùng giao thông dày hơn đều từ chối mọi cửa sổ test. Cấu hình demo sau đó giảm số xe nền và tăng thời lượng episode cùng số lượt cập nhật mô hình.
