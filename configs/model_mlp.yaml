@@ -1,0 +1,14 @@
+extends: base.yaml
+data:
+  version: v1
+model:
+  type: mlp
+  hidden_dims: [128, 128]
+train:
+  lr: 0.001
+  weight_decay: 0.0001
+  betas: [0.9, 0.999]
+  eps: 1.0e-8
+  batch_size: 128
+  epochs: 60
+  patience: 8
