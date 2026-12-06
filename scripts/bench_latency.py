@@ -31,7 +31,9 @@ def cpu_name() -> str:
     return platform.processor() or platform.machine()
 
 
-def load_test_data(predictor: Predictor, root: Path) -> tuple[dict[str, np.ndarray], DataLoader]:
+def load_test_data(
+    predictor: Predictor, root: Path
+) -> tuple[dict[str, np.ndarray], DataLoader, Config]:
     directory = root / "datasets" / predictor.manifest["data_version"]
     split_path = directory / "splits" / "split.json"
     if compute_file_sha256(split_path) != predictor.manifest["split_file_sha256"]:
@@ -45,19 +47,40 @@ def load_test_data(predictor: Predictor, root: Path) -> tuple[dict[str, np.ndarr
         max_neighbors=predictor.max_neighbors,
         normalizer=predictor.normalizer,
     )
-    first = test_ids[0]
-    stem = first if isinstance(first, str) else f"episode_{parse_episode_int_id(first):06d}"
-    episode = load_episode_npz(directory / f"{stem}.npz")
-    history = {
-        key: episode[key][: predictor.history_frames]
-        for key in ("t", "ego", "neighbors", "neighbor_mask")
-    }
-    loader = DataLoader(dataset, batch_size=predictor.config["dataset"]["batch_size"])
-    return history, loader
+    # Keep the timed policy path fixed and include the controller on an accepted trajectory.
+    skipped = 0
+    for episode_id in test_ids:
+        stem = (
+            episode_id
+            if isinstance(episode_id, str)
+            else f"episode_{parse_episode_int_id(episode_id):06d}"
+        )
+        episode = load_episode_npz(directory / f"{stem}.npz")
+        k = predictor.history_frames
+        for end in range(k, len(episode["t"]) - predictor.prediction_steps + 1):
+            history = {
+                key: episode[key][end - k : end]
+                for key in ("t", "ego", "neighbors", "neighbor_mask")
+            }
+            if predictor.predict(history, now=float(history["t"][-1])).accepted:
+                replay = {
+                    "replay_episode": stem,
+                    "replay_last_frame": end - 1,
+                    "skipped_histories": skipped,
+                }
+                loader = DataLoader(dataset, batch_size=predictor.config["dataset"]["batch_size"])
+                return history, loader, replay
+            skipped += 1
+    raise ValueError("No test history passed SafetyLayer for latency measurement")
 
 
 def measure(
-    predictor: Predictor, history: dict[str, np.ndarray], warmup: int, calls: int
+    predictor: Predictor,
+    history: dict[str, np.ndarray],
+    warmup: int,
+    calls: int,
+    *,
+    return_command: bool,
 ) -> dict[str, float]:
     batch, _, _ = predictor.prepare_batch(history, now=history["t"][-1])
     samples = {"forward_ms": [], "predict_ms": [], "observation_age_ms": []}
@@ -75,7 +98,7 @@ def measure(
         # Replay one newly delivered simulator observation in the wall-clock domain.
         replay["t"] = offsets + time()
         start = perf_counter_ns()
-        result = predictor.predict(replay)
+        result = predictor.predict(replay, return_command=return_command)
         elapsed_ms = (perf_counter_ns() - start) / 1e6
         if not result.accepted:
             raise RuntimeError(f"Benchmark observation rejected: {result.reason} ({result.detail})")
@@ -106,17 +129,18 @@ def write_reports(rows: list[Config], report: Path) -> None:
         "Mỗi hàng dùng batch 1, "
         f"{first['warmup_calls']} lượt làm nóng và {first['timed_calls']} lượt đo cho mỗi phép đo.",
         "",
-        "| Mô hình | Trọng số | Luồng | Forward (ms) | predict (ms) | Tuổi quan sát (ms) | "
-        "ADE test (m) |",
-        "|---|---|---:|---:|---:|---:|---:|",
+        "| Mô hình | Trọng số | Luồng | Phạm vi predict | Forward (ms) | predict (ms) | "
+        "Tuổi quan sát (ms) | ADE test (m) |",
+        "|---|---|---:|---|---:|---:|---:|---:|",
     ]
     for row in rows:
         percentiles = [
             " / ".join(f"{row[f'{metric}_p{pct}']:.3f}" for pct in PERCENTILES)
             for metric in ("forward_ms", "predict_ms", "observation_age_ms")
         ]
+        scope = "SafetyLayer + controller" if row["return_command"] else "SafetyLayer"
         lines.append(
-            f"| {row['model_type']} | {row['precision']} | {row['threads']} "
+            f"| {row['model_type']} | {row['precision']} | {row['threads']} | {scope} "
             f"| {' | '.join(percentiles)} | {row['test_ade_m']:.6f} |"
         )
     lines.extend(
@@ -125,8 +149,12 @@ def write_reports(rows: list[Config], report: Path) -> None:
             "Các cụm số theo thứ tự p50 / p95 / p99.",
             "`Forward` đo riêng lượt chạy PyTorch ở chế độ eager trên tensor đã chuẩn bị.",
             "`predict` gồm kiểm tra đầu vào, biến đổi tọa độ, chuẩn hóa, lượt chạy mô hình và",
-            "đổi điểm dự đoán về mét. Tuổi quan sát được đo từ lúc đóng dấu thời gian của",
-            "khung mô phỏng phát lại đến khi API đọc đồng hồ, trước khi chạy mô hình.",
+            "đổi điểm dự đoán về mét, cùng với kiểm tra SafetyLayer.",
+            "Nếu dùng `--return-command`, phép đo gồm cả controller và chuẩn hóa action.",
+            "Tuổi quan sát được đo từ lúc đóng dấu thời gian của khung mô phỏng phát lại",
+            "đến khi API đọc đồng hồ, trước khi chạy mô hình.",
+            "Các lượt đo phát lại lịch sử đầu tiên được chấp nhận theo thứ tự tập test.",
+            "CSV ghi episode, chỉ số khung cuối từ 0 và số lịch sử bị bỏ qua.",
             "",
             "ADE dùng tất cả cửa sổ của tập test theo phân chia gốc, đánh giá bằng các batch",
             "theo cấu hình bộ dữ liệu để giảm thời gian chạy. Bản qint8 dùng lượng tử hóa",
@@ -156,6 +184,11 @@ def main() -> None:
         "--warmup", type=int, default=100, help="Warm-up calls per timing measurement"
     )
     parser.add_argument("--calls", type=int, default=1000, help="Timed calls per measurement")
+    parser.add_argument(
+        "--return-command",
+        action="store_true",
+        help="Include the controller and normalized simulator action in predict timing",
+    )
     parser.add_argument("--out", type=Path, default=DEFAULT_REPORT, help="Markdown report path")
     args = parser.parse_args()
     default_threads = torch.get_num_threads()
@@ -168,7 +201,7 @@ def main() -> None:
     for directory in args.release:
         torch.set_num_threads(thread_counts[0])
         predictor = Predictor(directory)
-        history, loader = load_test_data(predictor, resolve_data_root())
+        history, loader, replay = load_test_data(predictor, resolve_data_root())
         scores = evaluate_policy(predictor.model, loader, predictor.normalizer)
         manifest = predictor.manifest
         for threads in thread_counts:
@@ -188,7 +221,15 @@ def main() -> None:
                 "checkpoint_git_commit": manifest["git_commit"],
                 "test_windows": len(loader.dataset),
                 "test_ade_m": scores["ade_m"],
-                **measure(predictor, history, args.warmup, args.calls),
+                **measure(
+                    predictor,
+                    history,
+                    args.warmup,
+                    args.calls,
+                    return_command=args.return_command,
+                ),
+                "return_command": args.return_command,
+                **replay,
             }
             rows.append(row)
             print(json.dumps(row), flush=True)

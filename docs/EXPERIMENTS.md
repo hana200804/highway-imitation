@@ -153,3 +153,15 @@ CSV từng episode, cấu hình hiệu lực và thời gian chạy nằm trong 
 | **Kết luận** | Ưu tiên fp32 với 1 luồng trên máy đo. Ở 1 luồng, qint8 tăng cả độ trễ p95 và ADE của hai mô hình. Với 6 luồng, qint8 giảm p95 toàn bộ `predict` của Transformer trong lượt này, nhưng p95 của riêng forward và ADE tăng. |
 
 Lượt lặp lại cho cùng ADE ở cả bốn gói. Độ trễ tuyệt đối thay đổi đáng kể giữa hai lượt. P95 của `predict` fp32 ở 1 luồng là 1,133 ms cho MLP và 2,882 ms cho Transformer trong lượt hai. Ở 6 luồng, các giá trị tương ứng là 5,386 và 34,596 ms. Bảng Markdown và CSV lưu số liệu của lượt đầu.
+
+### Đo bổ sung Phase 8C với SafetyLayer và controller
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-07 |
+| **Giả thuyết** | Có thể đo độ trễ của toàn bộ đường suy luận đến action cho một lịch sử được SafetyLayer chấp nhận. |
+| **Config** | Transformer fp32 seed 0 từ EXP-09, `configs/controller.yaml`, Windows, một luồng, batch 1, 100 lượt làm nóng và 1.000 lượt đo. |
+| **Phiên bản dữ liệu** | `v1`. ADE dùng 5.304 cửa sổ test. Độ trễ đo lặp lại trên lịch sử được chấp nhận đầu tiên trong tập test. |
+| **Lệnh chạy** | `scripts/bench_latency.py --threads 1 --return-command` với gói Transformer fp32. [Lệnh đầy đủ](../release/README.md#tái-tạo-phép-đo-v1) |
+| **Kết quả** | Lượt thử đầu dừng với `INFEASIBLE_ACCEL` tại lịch sử đầu tiên. Lượt sau đo trên lịch sử được chấp nhận đầu tiên, với p50/p95 của `predict` là 3,56095 / 10,753215 ms. Lệnh đo mất 19,33 s. Các tiến trình Python chạy sẵn dùng khoảng 105,67 s CPU giữa hai lần đọc bộ đếm tải. [Kết quả và tải máy](../results/latency_v1.md) |
+| **Kết luận** | Đã đo đường suy luận đến action với tải nền thực tế. Cần đo cùng hệ điều hành, tải nền và lịch sử để tách chi phí riêng của SafetyLayer và controller. |
