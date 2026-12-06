@@ -147,7 +147,7 @@ def plot(open_rows: list[Config], closed_rows: list[Config], output: Path) -> No
         )
         ax.set_axisbelow(True)
         ax.grid(axis="y", alpha=0.2)
-    axes[0].set_title("Open-loop trên tập test")
+    axes[0].set_title("Open-loop oracle-conditioned trên tập test")
     axes[0].set_ylabel("ADE (m)")
     axes[1].set_title("Closed-loop trên 100 seed môi trường")
     axes[1].set_ylabel("Tuân thủ (% lệnh hợp lệ)")
@@ -226,9 +226,10 @@ def write_report(open_run: Path, closed_run: Path, output: Path) -> None:
     lines.extend(
         [
             "",
-            "## Open-loop",
+            "## Open-loop (oracle-conditioned)",
             "",
             "Các chế độ dùng cùng cửa sổ và mục tiêu. Test dùng cách diễn đạt giữ lại. "
+            "Lệnh đúng được suy ra từ quỹ đạo chuyên gia tương lai, nên số đo có điều kiện oracle. "
             "Mỗi lệnh ngẫu nhiên thuộc lớp khác nhãn gốc. "
             "Bảng ghi trung bình ± độ lệch chuẩn mẫu qua ba seed. "
             "Nhóm `maneuvers` gộp các cửa sổ đổi làn và đổi tốc độ. CSV có cả tập val.",

@@ -36,6 +36,7 @@ Các trạng thái tương lai chỉ dùng ở phía mục tiêu để suy ra nh
 | `EMPTY` | Sau khi tách từ, câu rỗng. |
 | `OUT_OF_VOCAB` | Tỷ lệ từ ngoài từ vựng trên toàn câu lớn hơn ngưỡng, mặc định 25%. |
 | `LOW_CONFIDENCE` | Toàn bộ câu không khớp đúng một quy tắc, ví dụ ghép hai lệnh trong cùng câu. |
+| `INVALID_SCENE` | Trạng thái có tốc độ, giới hạn hoặc khoảng cách phi hữu hạn, hoặc chỉ số làn ngoài phạm vi. |
 | `NO_SUCH_LANE` | Làn liền kề theo hướng yêu cầu nằm ngoài đoạn đường. Làn ngoài cùng bên trái có chỉ số 0. |
 | `TARGET_LANE_OCCUPIED` | Có xe ở làn đích với độ lớn khoảng cách dọc nhỏ hơn hoặc bằng ngưỡng, mặc định 10 m. Điều kiện áp dụng cả phía trước và phía sau. |
 | `AT_SPEED_LIMIT` | Lệnh tăng tốc khi xe chủ đang ở vận tốc bằng hoặc cao hơn giới hạn. |
@@ -58,7 +59,7 @@ Transformer ghép prefix từ vào trước năm token trạng thái xe. Mỗi t
 
 Tập train dùng trọng số `count(lớp)^(-0,5)` cho mỗi cửa sổ, lấy mẫu có hoàn lại. Cách này tăng số lượt gặp thao tác hiếm trong mỗi epoch. Câu huấn luyện được chọn lại theo seed và epoch. Val giữ nguyên câu đã chọn từ nhóm train, còn test dùng câu giữ lại. Hai tập giữ nguyên phân bố lớp. Checkpoint lưu tokenizer `word-v1`, cấu hình, thống kê chuẩn hóa và thông tin Git.
 
-Open-loop chấm ADE/FDE theo lớp gốc trên cùng quan sát và waypoint chuyên gia. Closed-loop dùng 100 seed ghép cặp, mật độ v1 và checkpoint seed 0 đã chọn trước. Tại lần suy luận đầu tiên, chương trình thử chọn một lớp theo thứ tự luân phiên và chuyển sang ứng viên tiếp theo nếu lệnh thiếu điều kiện thực hiện. Bộ kiểm tra xét vị trí cả xe trước và sau trong làn đích. Các ứng viên đã sàng lọc chưa được tính là lệnh gửi tới hệ thống.
+Open-loop là phép đo *oracle-conditioned* vì lệnh đúng lấy từ hành vi tương lai của chuyên gia. Các chế độ được chấm ADE/FDE theo lớp gốc trên cùng quan sát và waypoint. Closed-loop dùng 100 seed ghép cặp, mật độ v1 và checkpoint seed 0 đã chọn trước. Tại lần suy luận đầu tiên, chương trình thử chọn một lớp theo thứ tự luân phiên và chuyển sang ứng viên tiếp theo nếu lệnh thiếu điều kiện thực hiện. Bộ kiểm tra xét vị trí cả xe trước và sau trong làn đích. Các ứng viên đã sàng lọc chưa được tính là lệnh gửi tới hệ thống.
 
 Trong 2 s phản hồi, lệnh đổi làn đạt nếu lần đổi làn đầu tiên đúng hướng, lệnh tăng hoặc giảm tốc đạt nếu chênh ít nhất 1 m/s theo hướng yêu cầu, và lệnh giữ làn cần giữ nguyên làn trong cả cửa sổ. Mỗi episode dài tối đa 6 s. Sau cửa sổ, mô hình ngôn ngữ nhận `KEEP_LANE`. Va chạm được tính trong toàn episode. Lệnh thật bị từ chối được ghi lý do và thay bằng `KEEP_LANE` trước suy luận.
 
