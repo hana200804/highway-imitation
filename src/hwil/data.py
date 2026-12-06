@@ -1,0 +1,245 @@
+"""Collect policy-rate expert rollouts from HighwayEnv."""
+
+import json
+from collections import Counter
+from collections.abc import Iterator
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from functools import partial
+from math import ceil, dist, isclose
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter
+
+import gymnasium as gym
+import numpy as np
+from highway_env.envs.common.abstract import AbstractEnv
+from highway_env.vehicle.behavior import IDMVehicle
+
+from hwil.config import Config, git_provenance, load_config
+
+EVAL_SEED_START = 100_000
+
+
+@dataclass
+class Episode:
+    arrays: dict[str, np.ndarray]
+    env_config: Config
+
+
+def load_data_config(path: str | Path) -> Config:
+    """Load collection settings over the base YAML referenced by extends."""
+    path = Path(path)
+    overrides = load_config(path)
+    base = path.parent / overrides.pop("extends")
+    return load_config(base, overrides=overrides)
+
+
+def collection_seeds(start: int, count: int) -> range:
+    """Reserve every seed at or above EVAL_SEED_START for closed-loop evaluation."""
+    if start < 0 or count < 1:
+        raise ValueError("Collection requires nonnegative seeds and a positive episode count")
+    if start + count > EVAL_SEED_START:
+        raise ValueError(f"Collection seeds overlap the evaluation range [{EVAL_SEED_START}, ∞)")
+    return range(start, start + count)
+
+
+def install_idm_ego(env: AbstractEnv) -> IDMVehicle:
+    """Replace the single ego vehicle after reset, preserving its spawn state."""
+    original = env.vehicle
+    expert = IDMVehicle.create_from(original)
+    # The environment reads the ego, while Road.act advances vehicles on the road.
+    env.road.vehicles[env.road.vehicles.index(original)] = expert
+    env.vehicle = expert
+    return expert
+
+
+def collect_episode(config: Config, seed: int) -> Episode:
+    """Record world-frame states and the last applied action of each policy step."""
+    collection_seeds(seed, 1)
+    env_settings = config["env"]
+    neighbor_count = config["data"]["neighbors"]
+    if neighbor_count < 1:
+        raise ValueError("Collection requires a positive neighbor count")
+    timestamps, ego_rows, lanes, actions = [], [], [], []
+    neighbor_rows, masks, flags = [], [], []
+
+    with gym.make(env_settings["id"], config=env_settings["config"]) as wrapped:
+        env = wrapped.unwrapped
+        sim_hz = env.config["simulation_frequency"]
+        policy_hz = env.config["policy_frequency"]
+        if (
+            policy_hz <= 0
+            or sim_hz <= 0
+            or sim_hz % policy_hz
+            or not isclose(config["sequence"]["dt"], 1 / policy_hz)
+        ):
+            raise ValueError("The simulation and policy frequencies must agree with sequence.dt")
+        if env.config["controlled_vehicles"] != 1:
+            raise ValueError("Collection requires a single ego vehicle")
+        # HighwayEnv accumulates time in floats, which can add a step at exact horizons.
+        rollout = gym.wrappers.TimeLimit(
+            wrapped, max_episode_steps=ceil(env.config["duration"] * policy_hz)
+        )
+        rollout.reset(seed=seed)
+        expert = install_idm_ego(env)
+        idle = env.action_type.actions_indexes["IDLE"]
+
+        while True:
+            _, _, terminated, truncated, _ = rollout.step(idle)
+            timestamps.append(env.steps / sim_hz)
+            ego_rows.append((*expert.position, expert.heading, expert.speed, *expert.velocity))
+            lanes.append(expert.lane_index[2])
+            # Vehicle.step consumes this dictionary after clipping the physical command.
+            actions.append((expert.action["acceleration"], expert.action["steering"]))
+
+            nearest = sorted(
+                (vehicle for vehicle in env.road.vehicles if vehicle is not expert),
+                key=lambda vehicle: dist(expert.position, vehicle.position),
+            )[:neighbor_count]
+            neighbors = np.zeros((neighbor_count, 5), dtype=np.float32)
+            for index, vehicle in enumerate(nearest):
+                neighbors[index] = (*vehicle.position, vehicle.heading, *vehicle.velocity)
+            neighbor_rows.append(neighbors)
+            masks.append(np.arange(neighbor_count) < len(nearest))
+            flags.append((expert.crashed, terminated, truncated, not expert.on_road))
+            if terminated or truncated or expert.crashed:
+                break
+
+    crashed, terminated, truncated, off_road = np.asarray(flags, dtype=np.bool_).T
+    return Episode(
+        arrays={
+            "t": np.asarray(timestamps, dtype=np.float64),
+            "step": np.arange(1, len(timestamps) + 1, dtype=np.int32),
+            "ego": np.asarray(ego_rows, dtype=np.float32),
+            "ego_lane_index": np.asarray(lanes, dtype=np.int32),
+            "expert_action": np.asarray(actions, dtype=np.float32),
+            "neighbors": np.stack(neighbor_rows),
+            "neighbor_mask": np.stack(masks),
+            "crashed": crashed,
+            "terminated": terminated,
+            "truncated": truncated,
+            "off_road": off_road,
+        },
+        env_config={"id": env_settings["id"], "config": env.config},
+    )
+
+
+def _drop_reason(arrays: dict[str, np.ndarray], min_frames: int) -> str | None:
+    if arrays["crashed"].any():
+        return "crashed"
+    if arrays["off_road"].any():
+        return "off_road"
+    if len(arrays["t"]) < min_frames:
+        return "too_short"
+    if not all(
+        np.isfinite(arrays[key]).all() for key in ("t", "ego", "expert_action", "neighbors")
+    ):
+        return "nonfinite"
+    return None
+
+
+def _collect_rollouts(config: Config, seeds: range) -> Iterator[Episode]:
+    collect = partial(collect_episode, config)
+    workers = config["data"]["workers"]
+    if workers == 1:
+        yield from map(collect, seeds)
+        return
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        yield from pool.map(collect, seeds)
+
+
+def _summarize(speeds: list[np.ndarray], actions: list[np.ndarray], lane_changes: int) -> Config:
+    if not speeds:
+        return {
+            "frames": 0,
+            "speed_mean_mps": None,
+            "speed_std_mps": None,
+            "lane_changes": 0,
+            "acceleration_range_mps2": None,
+            "steering_range_rad": None,
+        }
+    speed = np.concatenate(speeds, dtype=np.float64)
+    acceleration, steering = np.concatenate(actions).T
+    return {
+        "frames": int(speed.size),
+        "speed_mean_mps": float(speed.mean()),
+        "speed_std_mps": float(speed.std()),
+        "lane_changes": lane_changes,
+        "acceleration_range_mps2": [float(acceleration.min()), float(acceleration.max())],
+        "steering_range_rad": [float(steering.min()), float(steering.max())],
+    }
+
+
+def collect_dataset(config: Config, data_root: Path, *, repo_dir: Path) -> Path:
+    """Collect a dataset and publish its directory after all episodes are written."""
+    settings = config["data"]
+    seeds = collection_seeds(settings["seed_start"], settings["episodes"])
+    min_frames = settings["min_frames"]
+    if min_frames < 1 or settings["workers"] < 1:
+        raise ValueError("Collection requires positive min_frames and workers")
+    version = settings["version"]
+    if Path(version).parts != (version,) or version == "..":
+        raise ValueError("The dataset version must be a single directory name")
+    dataset_dir = data_root / "datasets" / version
+    if dataset_dir.exists():
+        raise FileExistsError(f"Dataset already exists: {dataset_dir}")
+    git = git_provenance(repo_dir)
+    created_at = datetime.now(UTC).isoformat()
+    started = perf_counter()
+    dataset_dir.parent.mkdir(parents=True, exist_ok=True)
+
+    dropped = Counter()
+    episodes, speeds, actions = [], [], []
+    lane_changes = 0
+    with TemporaryDirectory(prefix=f".{version}-", dir=dataset_dir.parent) as staging:
+        staging_dir = Path(staging)
+        for seed, episode in zip(seeds, _collect_rollouts(config, seeds), strict=True):
+            arrays = episode.arrays
+            episode_id = f"episode_{seed:06d}"
+            reason = _drop_reason(arrays, min_frames)
+            filename = None
+            if reason is None:
+                filename = f"{episode_id}.npz"
+                np.savez_compressed(staging_dir / filename, **arrays)
+                speeds.append(arrays["ego"][:, 3].copy())
+                actions.append(arrays["expert_action"])
+                lane_changes += int(np.count_nonzero(np.diff(arrays["ego_lane_index"])))
+            else:
+                dropped[reason] += 1
+
+            episodes.append(
+                {
+                    "episode_id": episode_id,
+                    "seed": seed,
+                    "env_config": episode.env_config,
+                    "num_frames": len(arrays["t"]),
+                    "crashed": bool(arrays["crashed"].any()),
+                    "drop_reason": reason,
+                    "file": filename,
+                }
+            )
+
+        metadata = {
+            "version": version,
+            "created_at": created_at,
+            "git": git,
+            "config": config,
+            "seed_range": {"start": seeds.start, "stop_exclusive": seeds.stop},
+            "eval_seed_start": EVAL_SEED_START,
+            "counts": {
+                "collected": len(episodes),
+                "kept": len(speeds),
+                "dropped": sum(dropped.values()),
+                "dropped_by_reason": dict(dropped),
+            },
+            "stats": _summarize(speeds, actions, lane_changes),
+            "wall_clock_seconds": perf_counter() - started,
+            "episodes": episodes,
+        }
+        (staging_dir / "metadata.json").write_text(
+            json.dumps(metadata, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        )
+        staging_dir.rename(dataset_dir)
+    return dataset_dir

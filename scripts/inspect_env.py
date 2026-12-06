@@ -6,23 +6,12 @@ from pprint import pprint
 
 import gymnasium as gym
 import torch
-from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.envs.common.action import action_factory
-from highway_env.vehicle.behavior import IDMVehicle
 
 from hwil.config import load_config
+from hwil.data import install_idm_ego
 
 BASE_CONFIG = Path(__file__).resolve().parents[1] / "configs" / "base.yaml"
-
-
-def install_idm_ego(env: AbstractEnv) -> IDMVehicle:
-    """Replace the single ego vehicle after reset, preserving its spawn state."""
-    original = env.vehicle
-    expert = IDMVehicle.create_from(original)
-    # The environment reads the ego, while Road.act advances vehicles on the road.
-    env.road.vehicles[env.road.vehicles.index(original)] = expert
-    env.vehicle = expert
-    return expert
 
 
 def main() -> None:

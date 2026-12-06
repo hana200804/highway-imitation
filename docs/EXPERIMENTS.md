@@ -30,9 +30,31 @@ Khi thêm một thí nghiệm mới vào phần **Nhật ký chi tiết** bên d
 
 | Mã | Ngày | Giả thuyết | Config | Phiên bản dữ liệu | Lệnh chạy | Kết quả | Kết luận |
 |---|---|---|---|---|---|---|---|
-
-*Chưa có thí nghiệm nào được ghi nhận ở Phase 1 (thiết lập nền tảng). Các bản ghi thực tế sẽ bắt đầu được bổ sung từ Phase 2.*
+| EXP-01 | 2026-12-06 | Đo chi phí thu thập với thời lượng 8 s. | `configs/data_v1.yaml` (`574e9ea`) | `v1` thử nghiệm | `python scripts/collect_expert.py --config configs/data_v1.yaml` | Thu và giữ 240, loại 0, có 9.600 khung trong 169,0 s. | Đã thay thế vì tập chạy ngắn và số mẫu có thể tạo còn ít. |
+| EXP-02 | 2026-12-06 | Thu vài trăm tập chạy 30 s trong 15 phút trên CPU. | `configs/data_v1.yaml` (`4e9298a`) | `v1` | `python scripts/collect_expert.py --config configs/data_v1.yaml` | Giữ 264/264 tập chạy, 39.600 khung trong 594,3 s. | Dùng v1 để tạo cửa sổ lịch sử và waypoint. |
 
 ## Nhật ký chi tiết
 
-*(Các mục `EXP-01`, `EXP-02`, ... sẽ được nối tiếp theo trình tự thời gian tại đây khi chạy thực nghiệm thực tế.)*
+### EXP-01 — Thử nghiệm thu thập 8 giây, đã thay thế
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-06 |
+| **Giả thuyết** | Có thể thu vài trăm tập chạy IDM/MOBIL trong 15 phút trên CPU với thời lượng 8 s mỗi tập. |
+| **Config** | `configs/data_v1.yaml` tại commit `574e9ea` sau rebase (metadata của lượt chạy ghi commit gốc `105fc6d`), seed 0–239, 4 tiến trình CPU. |
+| **Phiên bản dữ liệu** | Bản thử nghiệm từng nằm ở `$HWIL_DATA_ROOT/datasets/v1/` và đã được thay thế bằng bản 30 s. |
+| **Lệnh chạy** | `python scripts/collect_expert.py --config configs/data_v1.yaml` trong môi trường `.venv` đã kích hoạt và có biến `HWIL_DATA_ROOT`. |
+| **Kết quả** | Thu và giữ 240 tập chạy, loại 0. Có 9.600 khung và 189 lần đổi làn trong 169,0 s trên CPU. Với 40 khung mỗi tập và cấu hình K=5, N=10, dữ liệu cho phép tạo 26 cửa sổ mỗi tập, tổng cộng 6.240 cửa sổ. |
+| **Kết luận** | Thời gian thu thập đạt mục tiêu. Thay bản thử nghiệm vì 8 s chỉ ghi lại giai đoạn đầu sau khi khởi tạo xe, tạo ít cửa sổ mỗi tập và chênh lệch với thời lượng đánh giá closed-loop dự kiến. |
+
+### EXP-02 — Thu thập dữ liệu chuyên gia v1
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-06 |
+| **Giả thuyết** | Các tập chạy 30 s cung cấp nhiều cửa sổ lịch sử và waypoint hơn bản 8 s, đồng thời vẫn có thể thu vài trăm tập trong 15 phút trên CPU. |
+| **Config** | `configs/data_v1.yaml` (commit `4e9298a`, seed 0–263, 4 tiến trình CPU). Lượt đo 16 tập với cùng thời lượng và số tiến trình mất 50,1 s. |
+| **Phiên bản dữ liệu** | `v1`, tại `$HWIL_DATA_ROOT/datasets/v1/`. |
+| **Lệnh chạy** | `python scripts/collect_expert.py --config configs/data_v1.yaml` trong môi trường `.venv` đã kích hoạt và có biến `HWIL_DATA_ROOT`. |
+| **Kết quả** | Thu 264, giữ 264, loại 0 và không ghi nhận va chạm của ego. Có 39.600 khung và 35.904 cửa sổ có thể tạo với K=5, N=10 trước khi chia tập. Thời gian thu thập trên CPU là 594,3 s. [Thống kê v1](../results/data_v1_stats.md) |
+| **Kết luận** | Đạt mục tiêu thời gian thu thập. Dùng bản 30 s để tạo mẫu ở bước tiếp theo và dành seed từ 100000 trở lên cho đánh giá closed-loop. |
