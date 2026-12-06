@@ -15,6 +15,7 @@ dagger:
   episodes_per_iteration: 24
   seed_start: 1000  # Iterations 1 to 3 use [1000, 1072); v1 used [0, 264).
   mixing_seed: 42
+  relabel_every: 1  # Keep all expert futures; 2 saves a future on alternating frames.
 train:
   epochs: 40
   patience: 8

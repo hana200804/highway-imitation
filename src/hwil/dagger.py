@@ -249,6 +249,7 @@ class DaggerRecorder:
         seeds: Iterable[int],
         neighbors: int = 8,
         prediction_steps: int = 10,
+        relabel_every: int = 1,
         dt: float = 0.2,
         repo_dir: str | Path = ".",
     ) -> None:
@@ -256,6 +257,12 @@ class DaggerRecorder:
             raise ValueError("Require a positive iteration and beta in [0, 1]")
         if min(neighbors, prediction_steps) < 1 or not np.isfinite(dt) or dt <= 0:
             raise ValueError("Require positive neighbors, prediction_steps, and finite dt")
+        if (
+            isinstance(relabel_every, bool)
+            or not isinstance(relabel_every, Integral)
+            or relabel_every < 1
+        ):
+            raise ValueError("relabel_every must be a positive integer")
         root = Path(data_root) if data_root is not None else resolve_data_root()
         self.version = _dataset_version(iteration)
         self.directory = root / "datasets" / self.version
@@ -268,6 +275,7 @@ class DaggerRecorder:
         self.policy_checkpoint = str(Path(policy_checkpoint).expanduser().resolve())
         self.neighbors = neighbors
         self.prediction_steps = prediction_steps
+        self.relabel_every = int(relabel_every)
         self.dt = dt
         self.repo_dir = Path(repo_dir)
         self._episodes: dict[int, Episode] = {}
@@ -319,7 +327,17 @@ class DaggerRecorder:
         if ego.crashed:
             label = None
         else:
-            label = expert_label(live, self.prediction_steps) if label is None else label
+            if label is None:
+                if len(frames) % self.relabel_every == 0:
+                    label = expert_label(live, self.prediction_steps)
+                else:
+                    # Keep beta mixing available even when this anchor omits a future.
+                    action_only = expert_label(live, prediction_steps=1)
+                    label = ExpertLabel(
+                        np.zeros((self.prediction_steps, 6), dtype=np.float32),
+                        action_only.action,
+                        valid=False,
+                    )
             future = np.array(label.future, dtype=np.float32, copy=True)
             action = np.array(label.action, dtype=np.float32, copy=True)
             if future.shape != (self.prediction_steps, 6) or action.shape != (2,):
@@ -397,6 +415,7 @@ class DaggerRecorder:
                 "parent_version": _dataset_version(self.iteration - 1),
                 "iteration": self.iteration,
                 "beta": self.beta,
+                "relabel_every": self.relabel_every,
                 "policy_checkpoint": self.policy_checkpoint,
                 "seeds": list(self.seeds),
                 "eval_seed_start": EVAL_SEED_START,

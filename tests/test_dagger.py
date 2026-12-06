@@ -227,3 +227,36 @@ def test_seed_reservations(data_root):
             DaggerRecorder(
                 data_root, iteration=1, beta=0.5, policy_checkpoint="best.pt", seeds=seeds
             )
+
+
+def test_sparse_relabelling_keeps_each_frame_and_expert_command(data_root):
+    recorder = DaggerRecorder(
+        data_root,
+        iteration=1,
+        beta=0.5,
+        policy_checkpoint="best.pt",
+        seeds=[1_000],
+        relabel_every=2,
+    )
+    with make_highway("ContinuousAction") as wrapped:
+        wrapped.reset(seed=1_000)
+        recorder.start_episode(1_000, wrapped)
+        for frame in range(3):
+            exact = expert_label(wrapped, optimize=False)
+            actual = recorder.record_frame()
+            assert actual is not None
+            np.testing.assert_array_equal(actual.action, exact.action)
+            if frame % 2 == 0:
+                assert actual.valid == exact.valid
+                np.testing.assert_array_equal(actual.future, exact.future)
+            else:
+                assert not actual.valid
+                assert not actual.future.any()
+            if frame < 2:
+                wrapped.step(np.zeros(2, dtype=np.float32))
+        recorder.end_episode()
+    directory = recorder.save()
+    episode = load_episode_npz(directory / "episode_001000.npz")
+    np.testing.assert_array_equal(episode["step"], [1, 2, 3])
+    np.testing.assert_array_equal(episode["expert_future_valid"], [True, False, True])
+    assert load_dataset_metadata(directory)["relabel_every"] == 2
