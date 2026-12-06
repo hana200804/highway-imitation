@@ -12,7 +12,7 @@ METRIC_LABELS = {
     "collision_pct": "Va chạm (%)",
     "distance_m": "Quãng đường (m)",
     "mean_speed_mps": "Vận tốc (m/s)",
-    "mean_abs_jerk_mps3": "|Jerk| (m/s³)",
+    "mean_abs_jerk_mps3": "Độ lớn jerk (m/s³)",
     "off_road_pct": "Ngoài đường (%)",
     "fallback_pct": "Fallback (%)",
     "rejection_pct": "Từ chối (%)",
