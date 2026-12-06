@@ -1,6 +1,4 @@
-extends: base.yaml
-data:
-  version: v1
+extends: dataset_v1.yaml
 model:
   type: transformer
   neighbor_hidden_dim: 32
@@ -17,3 +15,4 @@ train:
   batch_size: 128
   epochs: 60
   patience: 8
+  num_threads: 2

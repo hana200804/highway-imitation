@@ -1,6 +1,4 @@
-extends: base.yaml
-data:
-  version: v1
+extends: dataset_v1.yaml
 model:
   type: mlp
   hidden_dims: [128, 128]
@@ -12,3 +10,4 @@ train:
   batch_size: 128
   epochs: 60
   patience: 8
+  num_threads: 2

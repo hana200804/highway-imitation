@@ -24,11 +24,18 @@ class TargetNormalizer(Protocol):
 
 
 def load_training_config(path: str | Path, overrides: Mapping[str, Any] | None = None) -> Config:
-    """Load training settings over the base YAML referenced by extends."""
-    path = Path(path)
-    settings = load_config(path, overrides)
-    base = settings.pop("extends", None)
-    return load_config(path.parent / base, settings) if base is not None else settings
+    """Load model, dataset, and base settings with nested overrides."""
+    seen = set()
+    path = Path(path).resolve()
+    while path not in seen:
+        seen.add(path)
+        settings = load_config(path, overrides)
+        base = settings.pop("extends", None)
+        if base is None:
+            return settings
+        path = (path.parent / base).resolve()
+        overrides = settings
+    raise ValueError(f"Circular config inheritance at {path}")
 
 
 def _train_epoch(model: nn.Module, loader: DataLoader, optimizer: AdamW) -> float:
@@ -48,10 +55,11 @@ def _train_epoch(model: nn.Module, loader: DataLoader, optimizer: AdamW) -> floa
     return loss_sum / samples
 
 
-@torch.no_grad()
-def _validate(
-    model: nn.Module, loader: DataLoader, normalizer: TargetNormalizer
+@torch.inference_mode()
+def evaluate_policy(
+    model: nn.Module, loader: DataLoader, normalizer: TargetNormalizer | None = None
 ) -> dict[str, float]:
+    """Evaluate in metres, with raw model outputs and targets when no normalizer is supplied."""
     model.eval()
     loss_sum = ade_sum = fde_sum = 0.0
     samples = 0
@@ -59,18 +67,15 @@ def _validate(
         target = batch["target"]
         pred = model(batch)
         loss_sum += l1_loss(pred, target).item() * len(target)
-        pred_m = normalizer.denormalize_target(pred)
-        target_m = normalizer.denormalize_target(target)
-        ade_sum += ade(pred_m, target_m).item() * len(target)
-        fde_sum += fde(pred_m, target_m).item() * len(target)
+        if normalizer is not None:
+            pred = normalizer.denormalize_target(pred)
+            target = normalizer.denormalize_target(target)
+        ade_sum += ade(pred, target).item() * len(target)
+        fde_sum += fde(pred, target).item() * len(target)
         samples += len(target)
     if samples == 0:
-        raise ValueError("The validation loader yielded no samples")
-    return {
-        "val_loss": loss_sum / samples,
-        "val_ade_m": ade_sum / samples,
-        "val_fde_m": fde_sum / samples,
-    }
+        raise ValueError("The evaluation loader yielded no samples")
+    return {"loss": loss_sum / samples, "ade_m": ade_sum / samples, "fde_m": fde_sum / samples}
 
 
 def train(
@@ -119,6 +124,8 @@ def train(
         "data_version": data_version,
         "git": snapshot["git"],
     }
+    if "split_file_sha256" in normalization_stats:
+        checkpoint["split_file_sha256"] = normalization_stats["split_file_sha256"]
     best_ade = float("inf")
     best_epoch = 0
     with (run_dir / "metrics.csv").open("w", encoding="utf-8", newline="") as stream:
@@ -128,7 +135,8 @@ def train(
         for epoch in range(1, settings["epochs"] + 1):
             start = perf_counter()
             train_loss = _train_epoch(model, train_loader, optimizer)
-            metrics = _validate(model, val_loader, normalizer)
+            scores = evaluate_policy(model, val_loader, normalizer)
+            metrics = {f"val_{name}": value for name, value in scores.items()}
             epoch_seconds = perf_counter() - start
             writer.writerow(
                 {
