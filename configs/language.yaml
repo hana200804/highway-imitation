@@ -1,0 +1,50 @@
+dataset_config: dataset_v1.yaml
+seed: 42
+labelling:
+  speed_up_mps: 1.0
+  slow_down_mps: 1.0
+tokenizer:
+  max_length: 12
+paraphrases:
+  train:
+    KEEP_LANE:
+      - Keep your lane
+      - Stay in the current lane
+      - Remain in this lane
+      - Hold the lane
+    LANE_LEFT:
+      - Change to the left lane
+      - Move one lane left
+      - Shift left
+      - Switch into the left lane
+    LANE_RIGHT:
+      - Change to the right lane
+      - Move one lane right
+      - Shift right
+      - Switch into the right lane
+    SPEED_UP:
+      - Speed up
+      - Accelerate
+      - Increase your speed
+      - Raise the speed
+    SLOW_DOWN:
+      - Slow down
+      - Decelerate
+      - Reduce your speed
+      - Lower the speed
+  held_out:
+    KEEP_LANE:
+      - Stay in your lane
+      - Keep this lane
+    LANE_LEFT:
+      - Switch to the left lane
+      - Move one lane to the left
+    LANE_RIGHT:
+      - Switch to the right lane
+      - Move one lane to the right
+    SPEED_UP:
+      - Raise your speed
+      - Increase the speed
+    SLOW_DOWN:
+      - Lower your speed
+      - Reduce the speed
