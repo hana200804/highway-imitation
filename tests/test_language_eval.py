@@ -14,12 +14,14 @@ from hwil.language import (
     Instruction,
     InstructionValidator,
     NeighborState,
+    Reason,
     Scene,
     ValidatorConfig,
     WordTokenizer,
 )
 from hwil.language_eval import InstructionRollout
 from scripts.eval_closed_loop import load_eval_config
+from scripts.eval_language import PROBES, prepare_probe
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 
@@ -90,8 +92,17 @@ def test_ablation_scores_the_requested_lane(monkeypatch, mode):
     assert not request.validator.rejection_counts
 
 
+@pytest.fixture(scope="module")
+def normalizer():
+    data = load_data_config(CONFIGS / "data_v1.yaml")
+    data["env"]["config"].update(duration=3, vehicles_count=0)
+    windows = WindowDataset([(3, collect_episode(data, seed=3).arrays)])
+    return Normalizer.fit(windows.raw_windows)
+
+
 @pytest.mark.smoke
-def test_closed_loop_passes_only_fallback_to_model():
+@pytest.mark.parametrize("reason", PROBES)
+def test_closed_loop_passes_only_fallback_to_model(reason, normalizer):
     evaluation = load_eval_config(CONFIGS / "eval_closed_loop.yaml")
     normal = evaluation["traffic_envs"]["normal"]
     env = {
@@ -100,14 +111,11 @@ def test_closed_loop_passes_only_fallback_to_model():
             **normal["config"],
             "duration": 1.2,
             "vehicles_count": 0,
+            "initial_lane_id": 0 if reason == Reason.NO_SUCH_LANE else 1,
             "action": evaluation["learned_action"],
         },
     }
-    data = load_data_config(CONFIGS / "data_v1.yaml")
-    data["env"]["config"].update(duration=3, vehicles_count=0)
-    windows = WindowDataset([(3, collect_episode(data, seed=3).arrays)])
-    normalizer = Normalizer.fit(windows.raw_windows)
-    request = rollout(lambda env: "xyzzy")
+    request = rollout(lambda env: PROBES[reason])
     expected, mask = request.validator.tokenizer.encode(request.fallback_text)
     seen = []
 
@@ -123,7 +131,8 @@ def test_closed_loop_passes_only_fallback_to_model():
         100000,
         (RecordingModel(), normalizer),
         instruction_source=request,
+        prepare_env=lambda env: prepare_probe(env, reason=reason, gap=5),
     )
     assert len(seen) == 2
     assert row["instruction_step"] == 5
-    assert row["instruction_reason"] == "OUT_OF_VOCAB"
+    assert row["instruction_reason"] == reason

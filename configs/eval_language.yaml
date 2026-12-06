@@ -1,0 +1,11 @@
+eval_config: eval_closed_loop.yaml
+training_seeds: [0, 1, 2]
+closed_loop:
+  checkpoint_seed: 0
+  duration_s: 6.0
+  response_steps: 10  # 2 seconds at the 5 Hz policy rate.
+  speed_delta_mps: 1.0
+  probe_duration_s: 2.0
+  probe_gap_m: 5.0
+num_threads: 1
+ablation_seed: 42
