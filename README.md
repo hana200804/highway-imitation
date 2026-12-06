@@ -100,6 +100,14 @@ pytest -q
 
 *Ghi chú:* Lệnh dòng lệnh (CLI) chính xác để tái tạo từng tập dữ liệu, mô hình và bảng kết quả sẽ được bổ sung tuần tự theo từng giai đoạn ngay khi module tương ứng hoàn thành.
 
+Tạo lại bảng, CSV và biểu đồ closed-loop sau khi có split v1 và các checkpoint Phase 4 trong `$HWIL_DATA_ROOT`.
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python scripts/eval_closed_loop.py --config configs/eval_closed_loop.yaml
+```
+
+CSV từng episode và cấu hình hiệu lực được lưu trong `$HWIL_DATA_ROOT/eval/`. [Bảng closed-loop v1](results/closed_loop_v1.md)
+
 ## Kết quả
 
 Các bảng số liệu đánh giá **open-loop** (`ADE`, `FDE`), **closed-loop** (tỷ lệ va chạm, quãng đường, tốc độ, `jerk`, lệch làn, số lần `fallback`), đường cong hội tụ **DAgger**, tỷ lệ tuân thủ lệnh ngôn ngữ và độ trễ suy luận CPU (`p50`/`p95`) sẽ được cập nhật trực tiếp từ các lần chạy thực tế qua từng giai đoạn.
