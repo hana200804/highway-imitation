@@ -8,7 +8,6 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from math import isfinite
 from pathlib import Path
-from shutil import copyfile
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns, time
 from typing import Any
@@ -87,15 +86,43 @@ def _trace_policy(model: nn.Module, config: Config, path: Path) -> str:
     return "traced"
 
 
+def _validate_tokenizer(payload: object) -> None:
+    """Check the Phase 7 WordTokenizer schema before packaging its data."""
+    if not isinstance(payload, dict):
+        raise ValueError("Tokenizer must be a JSON object")
+    if payload.get("version") != "word-v1":
+        raise ValueError(f"Unsupported tokenizer version: {payload.get('version')!r}")
+    max_length = payload.get("max_length")
+    if type(max_length) is not int or max_length < 1:
+        raise ValueError("Tokenizer max_length must be a positive integer")
+    vocab = payload.get("vocab")
+    if not isinstance(vocab, dict) or any(
+        not isinstance(token, str) or type(token_id) is not int for token, token_id in vocab.items()
+    ):
+        raise ValueError("Tokenizer vocab must map strings to integer IDs")
+    if (
+        vocab.get("[PAD]") != 0
+        or vocab.get("[UNK]") != 1
+        or set(vocab.values()) != set(range(len(vocab)))
+    ):
+        raise ValueError("Tokenizer vocab must use consecutive IDs with [PAD]=0 and [UNK]=1")
+
+
 def _write_tokenizer(checkpoint_path: Path, checkpoint: Config, destination: Path) -> bool:
-    if checkpoint.get("tokenizer") is not None:
-        destination.write_text(
-            json.dumps(checkpoint["tokenizer"], indent=2) + "\n", encoding="utf-8"
-        )
+    tokenizer = checkpoint.get("tokenizer")
+    if tokenizer is not None:
+        _validate_tokenizer(tokenizer)
+        destination.write_text(json.dumps(tokenizer, indent=2) + "\n", encoding="utf-8")
         return True
     sidecar = checkpoint_path.with_name("tokenizer.json")
     if sidecar.is_file():
-        copyfile(sidecar, destination)
+        contents = sidecar.read_bytes()
+        try:
+            tokenizer = json.loads(contents.decode("utf-8"))
+        except ValueError as error:
+            raise ValueError(f"Invalid tokenizer JSON in {sidecar}") from error
+        _validate_tokenizer(tokenizer)
+        destination.write_bytes(contents)
         return True
     destination.write_text('{"available": false}\n', encoding="utf-8")
     return False

@@ -15,7 +15,7 @@ Tạo gói từ checkpoint Phase 4 trong môi trường Python của dự án. �
 | `config.yaml` | Kiến trúc, kích thước cửa sổ, cấu hình chạy gốc và ngưỡng kiểm tra đầu vào suy luận. |
 | `controller.yaml` | Cấu hình controller, SafetyLayer và phạm vi action của môi trường, đã giải quyết phần kế thừa từ cấu hình gốc. |
 | `normalizer.json` | Thống kê chuẩn hóa của tập huấn luyện. |
-| `tokenizer.json` | Bản sao tokenizer nếu checkpoint có sẵn. Các gói Phase 4 dùng tệp giữ chỗ `{"available": false}`. |
+| `tokenizer.json` | Tokenizer lấy từ checkpoint hoặc tệp cùng tên đặt cạnh checkpoint. Khi xuất gói, công cụ kiểm tra phiên bản `word-v1`, `max_length` và bảng từ vựng. Các gói Phase 4 dùng tệp giữ chỗ `{"available": false}`. |
 | `manifest.json` | Kiến trúc, số tham số gốc, phiên bản dữ liệu và hợp đồng vào/ra, mã commit huấn luyện, thời điểm tạo gói và băm SHA-256 của từng tệp trong gói. |
 
 Dùng `from hwil.export import Predictor` rồi khởi tạo `Predictor("release/transformer-fp32")`. Phương thức `predict` nhận lịch sử thô và trả waypoint theo hệ tọa độ xe chủ khi SafetyLayer chấp nhận. Yêu cầu bị từ chối trả lý do và lệnh dự phòng. Thêm `return_command=True` để nhận cả lệnh actuator và action chuẩn hóa cho môi trường. [Hợp đồng vào/ra](../docs/io-contract.md)

@@ -29,6 +29,11 @@ from hwil.transforms import ego_to_world, vectors_ego_to_world
 
 _CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 _FIELDS = ("t", "ego", "neighbors", "neighbor_mask")
+_TOKENIZER = {
+    "version": "word-v1",
+    "max_length": 4,
+    "vocab": {"[PAD]": 0, "[UNK]": 1, "keep": 2, "lane": 3},
+}
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -341,7 +346,7 @@ def test_manifest_hashes_tokenizer_and_torchscript(packaged, episode, tmp_path):
     moved = tmp_path / "best.pt"
     moved.write_bytes(checkpoint.read_bytes())
     sidecar = moved.with_name("tokenizer.json")
-    sidecar.write_text('{"version":"word-v1"}\n')
+    sidecar.write_text(json.dumps(_TOKENIZER) + "\n", encoding="utf-8")
     new_manifest = export_release(moved, tmp_path / "release")
     copy = new_manifest.with_name("tokenizer.json")
     assert copy.read_bytes() == sidecar.read_bytes()
@@ -353,6 +358,33 @@ def test_manifest_hashes_tokenizer_and_torchscript(packaged, episode, tmp_path):
     new_manifest.with_name("controller.yaml").write_text("safety: {}\n")
     with pytest.raises(ValueError, match="SHA-256.*controller"):
         Predictor(new_manifest.parent)
+
+
+@pytest.mark.parametrize("packaged", ["mlp"], indirect=True)
+@pytest.mark.parametrize("embedded", [False, True], ids=["sidecar", "embedded"])
+@pytest.mark.parametrize(
+    ("tokenizer", "field"),
+    [
+        ({"version": "word-v1"}, "max_length"),
+        ({**_TOKENIZER, "version": "unknown"}, "version"),
+        ({**_TOKENIZER, "max_length": True}, "max_length"),
+        ({**_TOKENIZER, "vocab": {"[PAD]": 0, "[UNK]": 1, "keep": 1}}, "vocab"),
+    ],
+)
+def test_export_rejects_invalid_tokenizer(packaged, tmp_path, embedded, tokenizer, field):
+    checkpoint, _, _ = packaged
+    moved = tmp_path / "best.pt"
+    if embedded:
+        payload = torch.load(checkpoint, weights_only=True)
+        torch.save({**payload, "tokenizer": tokenizer}, moved)
+    else:
+        moved.write_bytes(checkpoint.read_bytes())
+        moved.with_name("tokenizer.json").write_text(json.dumps(tokenizer), encoding="utf-8")
+
+    release = tmp_path / "release"
+    with pytest.raises(ValueError, match=field):
+        export_release(moved, release)
+    assert not release.exists()
 
 
 def test_untraceable_export_keeps_eager_release(packaged, tmp_path, monkeypatch):
