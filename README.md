@@ -114,4 +114,6 @@ Các bảng số liệu đánh giá **open-loop** (`ADE`, `FDE`), **closed-loop*
 
 Tạo lại bảng phân bố nhãn chỉ dẫn v1 bằng `.venv/bin/python scripts/label_instructions.py --config configs/language.yaml` sau khi đặt `HWIL_DATA_ROOT`. [Bảng phân bố nhãn](results/language_v1_labels.md)
 
+Phase 7B đo ADE/FDE theo lớp, mức tuân thủ và tỷ lệ va chạm trong ablation ghép cặp trên v1. [Bảng và biểu đồ](results/language_v1.md) · [Lệnh tái lập](docs/language.md#huấn-luyện-và-đánh-giá-phase-7b)
+
 Dự án **không điền sẵn số liệu ước lượng hay số giả định**. Nhật ký chi tiết của toàn bộ các lần thử nghiệm — bao gồm cả những thí nghiệm thất bại hoặc không cải thiện kết quả — được lưu tại [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md).

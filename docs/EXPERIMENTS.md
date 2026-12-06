@@ -37,6 +37,9 @@ Khi thêm một thí nghiệm mới vào phần **Nhật ký chi tiết** bên d
 | EXP-05 | 2026-12-06 | Transformer nhân quả dùng 5 khung sẽ giảm sai số so với MLP. | `configs/model_transformer.yaml` (`b1e8199`, seed 0–2) | `v1` | Ba lệnh trong mục EXP-05 bên dưới. | ADE/FDE kiểm thử là 0,1332 ± 0,0121 / 0,2801 ± 0,0281 m. | Giảm ADE 23,4% và FDE 20,6% so với MLP, với thời gian huấn luyện trung bình cao hơn. |
 | EXP-06 | 2026-12-06 | Sai số tích lũy khi hai mô hình tự lái trên giao thông normal. | `configs/eval_closed_loop.yaml` (`148590d`) | `v1` | Lệnh trong mục EXP-06. | Va chạm Expert 0,00%, MLP 45,33 ± 23,03%, Transformer 32,33 ± 27,65%. | ADE thấp vẫn đi kèm va chạm closed-loop. |
 | EXP-07 | 2026-12-06 | Mật độ 1,5 làm tăng độ khó closed-loop. | `configs/eval_closed_loop.yaml` (`148590d`, dense) | `v1` | Cùng lệnh EXP-06. | Va chạm Expert 0,00%, MLP 56,67 ± 1,53%, Transformer 68,33 ± 19,50%. | So sánh cả khả năng đi tiếp và tỷ lệ va chạm. |
+| EXP-08 | 2026-12-06 | Gán nhãn toàn bộ cửa sổ theo quỹ đạo chuyên gia. | `configs/language.yaml` (`da2e083`) | `v1` | Lệnh trong mục EXP-08. | 35.904 cửa sổ được gán nhãn trong 0,502 s. | `KEEP_LANE` chiếm 93,17% tập train. |
+| EXP-09 | 2026-12-07 | Ước lượng chi phí huấn luyện với prefix 12 vị trí và hai luồng. | `configs/model_transformer_language.yaml` (`a252546`, seed 0) | `v1` | Lệnh trong mục EXP-09. | Dừng sau 10 epoch với tổng thời gian các epoch là 411,80 s. | Rút gọn phần đệm chung và dùng một luồng mỗi tiến trình cho lần chạy chính. |
+| EXP-10 | 2026-12-07 | Lệnh đúng giúp giảm sai số trên các cửa sổ thao tác. | `configs/model_transformer_language.yaml` (`4ab0b56`, seed 0–2) | `v1` | Lệnh trong mục EXP-10. | ADE trên nhóm thao tác là 0,5921 m với lệnh đúng và 1,5791 m với lệnh ngẫu nhiên. | Lợi ích tập trung ở nhóm thao tác trong đánh giá oracle-conditioned. |
 
 ## Nhật ký chi tiết
 
@@ -151,3 +154,27 @@ CSV từng episode, cấu hình hiệu lực và thời gian chạy nằm trong 
 | **Lệnh chạy** | Đặt `HWIL_DATA_ROOT` tới thư mục chứa `datasets/v1` rồi chạy `.venv/bin/python scripts/label_instructions.py --config configs/language.yaml`. |
 | **Kết quả** | Gán nhãn 35.904 cửa sổ trong 0,502 s. Có 25.160 cửa sổ train, 5.440 val và 5.304 test. `KEEP_LANE` chiếm lần lượt 93,17%, 93,11% và 92,19%. Từ vựng có 31 mục, gồm hai token đặc biệt. [Bảng phân bố theo lớp](../results/language_v1_labels.md) |
 | **Kết luận** | Cả năm nhãn đều xuất hiện trong từng tập, với tỷ lệ giữ làn vượt 92%. Ở Phase 7B, thử lấy mẫu theo trọng số nghịch đảo căn bậc hai của tần suất trên train, giữ phân bố val/test và đo mức tuân thủ theo từng lớp. |
+
+### EXP-09 — Chạy thử chi phí huấn luyện ngôn ngữ trên CPU
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-07 |
+| **Giả thuyết** | Cấu hình prefix đủ 12 vị trí và hai luồng hoàn thành 30 epoch trong khoảng 20 phút. |
+| **Config** | `configs/model_transformer_language.yaml` tại commit sạch `a252546`, seed 0, hai luồng PyTorch. |
+| **Phiên bản dữ liệu** | `v1`, quỹ đạo chuyên gia IDM/MOBIL. |
+| **Lệnh chạy** | `python scripts/train.py --config configs/model_transformer_language.yaml --seed 0 --runs-dir $pilotRuns`, với `$pilotRuns` là thư mục đầu ra mới. |
+| **Kết quả** | Dừng sau epoch 10. Tổng thời gian ghi cho 10 epoch là 411,80 s. Mỗi epoch mất 23,28–63,79 s. ADE val tốt nhất đến lúc dừng là 0,1046 m. |
+| **Kết luận** | Tốc độ những epoch cuối khiến bản chạy thử có nguy cơ vượt ngân sách. Lần chạy chính giảm xuống một luồng mỗi tiến trình và cắt phần đệm cuối chung của batch. Hai thay đổi cùng điều kiện tải CPU khiến số thời gian chỉ có giá trị mô tả. |
+
+### EXP-10 — Huấn luyện ba seed và ablation open-loop oracle-conditioned
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-07 |
+| **Giả thuyết** | Lệnh khớp hành vi chuyên gia giảm sai số trên các cửa sổ đổi làn hoặc đổi tốc độ so với lệnh khác ngẫu nhiên. |
+| **Config** | `configs/model_transformer_language.yaml` tại commit sạch `4ab0b56`, seed 0–2, lấy mẫu train theo nghịch đảo căn bậc hai của số cửa sổ mỗi lớp. `configs/eval_language.yaml` tại commit sạch `e35fa49` cho open-loop. |
+| **Phiên bản dữ liệu** | `v1`, dùng cùng split và thống kê chuẩn hóa với Transformer Phase 4. |
+| **Lệnh chạy** | Dùng vòng lặp ba seed và `scripts/eval_language.py --section open` theo cấu hình tái lập. [Lệnh đầy đủ](language.md#huấn-luyện-và-đánh-giá-phase-7b) |
+| **Kết quả** | Seed 0–2 mất 495,46 / 494,62 / 457,01 s huấn luyện. Epoch tốt nhất là 30 / 30 / 24. Open-loop mất 18,58 s. Trên 414 cửa sổ thao tác test, ADE là 0,5921 ± 0,0115 m với lệnh đúng và 1,5791 ± 0,0478 m với lệnh ngẫu nhiên. Prefix rỗng đạt 1,0721 ± 0,0305 m và đối chứng đạt 1,0650 ± 0,0490 m. Độ lệch chuẩn mẫu tính qua ba seed. [Bảng ADE/FDE](../results/language_v1.md#open-loop-oracle-conditioned) |
+| **Kết luận** | Lệnh đúng giúp dự đoán tốt hơn ở nhóm thao tác. Trên toàn bộ test, ADE là 0,1388 ± 0,0514 m với lệnh đúng và 0,1332 ± 0,0121 m với Phase 4. Open-loop dùng nhãn từ tương lai chuyên gia, nên kết quả này đo mức bắt chước có điều kiện oracle. |
