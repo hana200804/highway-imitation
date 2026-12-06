@@ -167,6 +167,13 @@ def main() -> None:
             )
         }
     )
+    rejections = {
+        key.removeprefix("reject_"): count
+        for key, count in metrics.items()
+        if key.startswith("reject_")
+    }
+    print("Safety rejections by reason")
+    pprint(rejections)
     show_instructions(args.language_release)
 
 
