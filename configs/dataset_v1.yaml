@@ -1,0 +1,14 @@
+extends: base.yaml
+data:
+  version: v1
+  neighbors: 8  # M surrounding vehicle slots per frame.
+sequence:
+  history_frames: 5  # K past/current frames (t-K+1 .. t).
+  prediction_steps: 10  # N future target waypoints (t+1 .. t+N).
+  dt: 0.2
+dataset:
+  fractions: [0.7, 0.15, 0.15]
+  split_seed: 42
+  std_floor: 0.01
+  batch_size: 64
+  loader_seed: 42
