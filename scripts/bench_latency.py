@@ -93,7 +93,7 @@ def measure(
 def write_reports(rows: list[Config], report: Path) -> None:
     report.parent.mkdir(parents=True, exist_ok=True)
     with report.with_suffix(".csv").open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 

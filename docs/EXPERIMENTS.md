@@ -111,3 +111,17 @@ Tạo lại bảng Markdown, CSV và biểu đồ từ sáu thư mục chạy.
 ```sh
 .venv/bin/python scripts/aggregate_open_loop.py
 ```
+
+### EXP-09 — Độ trễ suy luận và lượng tử hóa động trên CPU
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-06 |
+| **Giả thuyết** | Một luồng có thể giảm độ trễ đuôi ở batch 1. Lượng tử hóa động qint8 có thể giảm thời gian chạy mô hình với mức thay đổi ADE nhỏ. |
+| **Config** | MLP và Transformer seed 0 từ Phase 4, checkpoint huấn luyện tại commit `b1e8199`. Bộ đo tại commit `938a68d`. i5-11400H, PyTorch 2.10.0+cpu, 1 và 6 luồng, batch 1, 100 lượt làm nóng, 1.000 lượt đo cho mỗi cấu hình và phép đo. Bản qint8 lượng tử hóa lớp tuyến tính, với các lớp bên trong encoder Transformer giữ ở fp32. |
+| **Phiên bản dữ liệu** | `v1`, 5.304 cửa sổ test thuộc 39 episode từ phân chia EXP-03. Đo thời gian với một cửa sổ phát lại. |
+| **Lệnh chạy** | Tạo bốn gói với `scripts/export_release.py` rồi chạy `scripts/bench_latency.py` với các đường dẫn `--release`. [Lệnh đầy đủ](../release/README.md#tái-tạo-phép-đo-v1) |
+| **Kết quả** | Với fp32 và 1 luồng, p95 của `predict` là 0,918 ms cho MLP và 1,599 ms cho Transformer. Với 6 luồng mặc định, các giá trị này là 1,573 ms và 11,121 ms. ADE test từ fp32 sang qint8 tăng từ 0,176051 lên 0,249139 m cho MLP và từ 0,145830 lên 0,233916 m cho Transformer. [Bảng p50/p95/p99](../results/latency_v1.md) · [CSV](../results/latency_v1.csv) |
+| **Kết luận** | Ưu tiên fp32 với 1 luồng trên máy đo. Ở 1 luồng, qint8 tăng cả độ trễ p95 và ADE của hai mô hình. Với 6 luồng, qint8 giảm p95 toàn bộ `predict` của Transformer trong lượt này, nhưng p95 của riêng forward và ADE tăng. |
+
+Lượt lặp lại cho cùng ADE ở cả bốn gói. Độ trễ tuyệt đối thay đổi đáng kể giữa hai lượt. P95 của `predict` fp32 ở 1 luồng là 1,133 ms cho MLP và 2,882 ms cho Transformer trong lượt hai. Ở 6 luồng, các giá trị tương ứng là 5,386 và 34,596 ms. Bảng Markdown và CSV lưu số liệu của lượt đầu.
