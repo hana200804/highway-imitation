@@ -1,14 +1,23 @@
 """Collect policy-rate expert rollouts from HighwayEnv."""
 
+import json
+from collections import Counter
+from collections.abc import Iterator
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from functools import partial
 from math import dist, isclose
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter
 
 import gymnasium as gym
 import numpy as np
 from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.vehicle.behavior import IDMVehicle
 
-from hwil.config import Config
+from hwil.config import Config, git_provenance, load_config
 
 EVAL_SEED_START = 100_000
 
@@ -17,6 +26,14 @@ EVAL_SEED_START = 100_000
 class Episode:
     arrays: dict[str, np.ndarray]
     env_config: Config
+
+
+def load_data_config(path: str | Path) -> Config:
+    """Load collection settings over the base YAML referenced by extends."""
+    path = Path(path)
+    overrides = load_config(path)
+    base = path.parent / overrides.pop("extends")
+    return load_config(base, overrides=overrides)
 
 
 def collection_seeds(start: int, count: int) -> range:
@@ -103,3 +120,122 @@ def collect_episode(config: Config, seed: int) -> Episode:
         },
         env_config={"id": env_settings["id"], "config": env.config},
     )
+
+
+def _drop_reason(arrays: dict[str, np.ndarray], min_frames: int) -> str | None:
+    if arrays["crashed"].any():
+        return "crashed"
+    if arrays["off_road"].any():
+        return "off_road"
+    if len(arrays["t"]) < min_frames:
+        return "too_short"
+    if not all(
+        np.isfinite(arrays[key]).all() for key in ("t", "ego", "expert_action", "neighbors")
+    ):
+        return "nonfinite"
+    return None
+
+
+def _collect_rollouts(config: Config, seeds: range) -> Iterator[Episode]:
+    collect = partial(collect_episode, config)
+    workers = config["data"]["workers"]
+    if workers == 1:
+        yield from map(collect, seeds)
+        return
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        yield from pool.map(collect, seeds)
+
+
+def _summarize(speeds: list[np.ndarray], actions: list[np.ndarray], lane_changes: int) -> Config:
+    if not speeds:
+        return {
+            "frames": 0,
+            "speed_mean_mps": None,
+            "speed_std_mps": None,
+            "lane_changes": 0,
+            "acceleration_range_mps2": None,
+            "steering_range_rad": None,
+        }
+    speed = np.concatenate(speeds, dtype=np.float64)
+    acceleration, steering = np.concatenate(actions).T
+    return {
+        "frames": int(speed.size),
+        "speed_mean_mps": float(speed.mean()),
+        "speed_std_mps": float(speed.std()),
+        "lane_changes": lane_changes,
+        "acceleration_range_mps2": [float(acceleration.min()), float(acceleration.max())],
+        "steering_range_rad": [float(steering.min()), float(steering.max())],
+    }
+
+
+def collect_dataset(config: Config, data_root: Path, *, repo_dir: Path) -> Path:
+    """Collect a dataset and publish its directory after all episodes are written."""
+    settings = config["data"]
+    seeds = collection_seeds(settings["seed_start"], settings["episodes"])
+    min_frames = settings["min_frames"]
+    if min_frames < 1 or settings["workers"] < 1:
+        raise ValueError("Collection requires positive min_frames and workers")
+    version = settings["version"]
+    if Path(version).parts != (version,) or version == "..":
+        raise ValueError("The dataset version must be a single directory name")
+    dataset_dir = data_root / "datasets" / version
+    if dataset_dir.exists():
+        raise FileExistsError(f"Dataset already exists: {dataset_dir}")
+    git = git_provenance(repo_dir)
+    created_at = datetime.now(UTC).isoformat()
+    started = perf_counter()
+    dataset_dir.parent.mkdir(parents=True, exist_ok=True)
+
+    dropped = Counter()
+    episodes, speeds, actions = [], [], []
+    lane_changes = 0
+    with TemporaryDirectory(prefix=f".{version}-", dir=dataset_dir.parent) as staging:
+        staging_dir = Path(staging)
+        for seed, episode in zip(seeds, _collect_rollouts(config, seeds), strict=True):
+            arrays = episode.arrays
+            episode_id = f"episode_{seed:06d}"
+            reason = _drop_reason(arrays, min_frames)
+            filename = None
+            if reason is None:
+                filename = f"{episode_id}.npz"
+                np.savez_compressed(staging_dir / filename, **arrays)
+                speeds.append(arrays["ego"][:, 3].copy())
+                actions.append(arrays["expert_action"])
+                lane_changes += int(np.count_nonzero(np.diff(arrays["ego_lane_index"])))
+            else:
+                dropped[reason] += 1
+
+            episodes.append(
+                {
+                    "episode_id": episode_id,
+                    "seed": seed,
+                    "env_config": episode.env_config,
+                    "num_frames": len(arrays["t"]),
+                    "crashed": bool(arrays["crashed"].any()),
+                    "drop_reason": reason,
+                    "file": filename,
+                }
+            )
+
+        metadata = {
+            "version": version,
+            "created_at": created_at,
+            "git": git,
+            "config": config,
+            "seed_range": {"start": seeds.start, "stop_exclusive": seeds.stop},
+            "eval_seed_start": EVAL_SEED_START,
+            "counts": {
+                "collected": len(episodes),
+                "kept": len(speeds),
+                "dropped": sum(dropped.values()),
+                "dropped_by_reason": dict(dropped),
+            },
+            "stats": _summarize(speeds, actions, lane_changes),
+            "wall_clock_seconds": perf_counter() - started,
+            "episodes": episodes,
+        }
+        (staging_dir / "metadata.json").write_text(
+            json.dumps(metadata, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        )
+        staging_dir.rename(dataset_dir)
+    return dataset_dir

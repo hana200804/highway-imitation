@@ -1,0 +1,12 @@
+extends: base.yaml
+env:
+  config:
+    duration: 8
+    offroad_terminal: true
+data:
+  version: v1
+  seed_start: 0
+  episodes: 240
+  neighbors: 8
+  min_frames: 15  # Five history frames and ten future steps.
+  workers: 4

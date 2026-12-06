@@ -1,8 +1,11 @@
+import json
+
 import numpy as np
 import pytest
 
+import hwil.data as data
 from hwil.config import load_config
-from hwil.data import EVAL_SEED_START, collect_episode, collection_seeds
+from hwil.data import EVAL_SEED_START, collect_dataset, collect_episode, collection_seeds
 from scripts.inspect_env import BASE_CONFIG
 
 
@@ -65,3 +68,39 @@ def test_collection_seeds_reject_eval_overlap():
     assert list(collection_seeds(EVAL_SEED_START - 1, 1)) == [EVAL_SEED_START - 1]
     with pytest.raises(ValueError, match="overlap the evaluation range"):
         collection_seeds(EVAL_SEED_START - 1, 2)
+
+
+def test_dataset_keeps_valid_episode_and_logs_crash(tmp_path, monkeypatch, tiny_config):
+    tiny_config["data"].update(version="v1", seed_start=0, episodes=2, min_frames=3, workers=1)
+
+    def collect_with_crash(config, seed):
+        episode = collect_episode(config, seed)
+        if seed == 1:
+            episode.arrays["crashed"][-1] = True
+            episode.arrays["terminated"][-1] = True
+        return episode
+
+    monkeypatch.setattr(data, "collect_episode", collect_with_crash)
+    dataset_dir = collect_dataset(tiny_config, tmp_path, repo_dir=BASE_CONFIG.parents[1])
+    metadata = json.loads((dataset_dir / "metadata.json").read_text(encoding="utf-8"))
+    assert metadata["version"] == "v1"
+    assert metadata["seed_range"] == {"start": 0, "stop_exclusive": 2}
+    assert metadata["counts"] == {
+        "collected": 2,
+        "kept": 1,
+        "dropped": 1,
+        "dropped_by_reason": {"crashed": 1},
+    }
+    assert metadata["stats"]["frames"] == 3
+    kept, dropped = metadata["episodes"]
+    assert kept["drop_reason"] is None
+    assert kept["env_config"]["config"]["duration"] == 0.6
+    assert dropped["seed"] == 1
+    assert dropped["crashed"]
+    assert dropped["drop_reason"] == "crashed"
+    assert dropped["file"] is None
+    assert list(dataset_dir.glob("*.npz")) == [dataset_dir / kept["file"]]
+    with np.load(dataset_dir / kept["file"], allow_pickle=False) as saved:
+        expected = collect_episode(tiny_config, seed=0).arrays
+        for key in expected:
+            np.testing.assert_array_equal(saved[key], expected[key])
