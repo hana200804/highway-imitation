@@ -1,9 +1,11 @@
 """Run closed-loop HighwayEnv rollouts and measure the ego's applied actions."""
 
 from collections import deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
 from math import ceil, dist, isclose
+from pathlib import Path
 from statistics import mean
 from time import perf_counter
 
@@ -14,11 +16,57 @@ from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.envs.common.action import ContinuousAction
 from torch import Tensor, nn
 
-from hwil.config import Config
-from hwil.controller import ControlCommand, PurePursuitController, to_env_action
-from hwil.data import EVAL_SEED_START, WorldFrame, capture_world_frame, install_idm_ego
+from hwil.config import Config, load_config
+from hwil.controller import (
+    ControlCommand,
+    PurePursuitController,
+    load_controller_config,
+    to_env_action,
+)
+from hwil.data import (
+    EVAL_SEED_START,
+    WorldFrame,
+    capture_world_frame,
+    install_idm_ego,
+    load_data_config,
+)
 from hwil.dataset import Normalizer, build_history
 from hwil.safety import SafetyLayer, SafetyReason
+
+
+def load_eval_config(path: Path) -> Config:
+    """Use collection settings for traffic and controller settings for learned actions."""
+    config = load_config(path)
+    data = load_data_config(path.parent / config["data_config"])
+    control = load_controller_config(path.parent / config["controller_config"])
+    traffic = config["evaluation"]["traffic"]
+    if traffic.keys() != {"normal", "dense"} or traffic["normal"]:
+        raise ValueError("Use the unchanged collection settings for normal traffic")
+    if set(traffic["dense"]) - {"vehicles_density", "vehicles_count"}:
+        raise ValueError("Dense traffic may only vary vehicle density or count")
+    if (
+        not traffic["dense"]
+        or any(value < data["env"]["config"][key] for key, value in traffic["dense"].items())
+        or not any(value > data["env"]["config"][key] for key, value in traffic["dense"].items())
+    ):
+        raise ValueError("Dense traffic must increase vehicle density or count")
+    training_seeds = config["evaluation"]["training_seeds"]
+    if not training_seeds or len(set(training_seeds)) != len(training_seeds):
+        raise ValueError("training_seeds must contain distinct checkpoint seeds")
+    if config["evaluation"]["workers"] < 1:
+        raise ValueError("At least one worker is required")
+    return {
+        **config,
+        "data": data["data"],
+        "sequence": data["sequence"],
+        "controller": control["controller"],
+        "safety": control["safety"],
+        "learned_action": control["env"]["config"]["action"],
+        "traffic_envs": {
+            name: {"id": data["env"]["id"], "config": {**data["env"]["config"], **overrides}}
+            for name, overrides in traffic.items()
+        },
+    }
 
 
 def held_out_seeds(start: int, count: int, data_seeds: Iterable[int]) -> range:
@@ -57,13 +105,16 @@ class LearnedDriver:
         self.warmup_steps = 0
         self.inference_ms: list[float] = []
         self.obs_age_ms: list[float] = []
+        self.last_waypoints: np.ndarray | None = None
         self.last_reason: str | None = None
+        self.last_command: ControlCommand | None = None
         self.first_rejection_step: int | None = None
 
     @torch.inference_mode()
-    def act(self, env: AbstractEnv, step: int) -> np.ndarray:
+    def act(self, env: AbstractEnv, step: int, *, trace: bool = False) -> np.ndarray:
         obs_timestamp = perf_counter()
         self.history.append(capture_world_frame(env, self.neighbors))
+        waypoints = None
         if len(self.history) < self.history.maxlen:
             self.warmup_steps += 1
             self.last_reason = "WARMUP"
@@ -86,6 +137,9 @@ class LearnedDriver:
                     self.first_rejection_step = step
                 self.controller.reset()
                 command = decision.fallback
+        if trace:
+            self.last_waypoints = waypoints.copy() if waypoints is not None else None
+            self.last_command = command
         return to_env_action(*command, env.action_type)
 
 
@@ -149,10 +203,31 @@ def _failure_context(env: AbstractEnv) -> Config:
     return result
 
 
+@dataclass(frozen=True)
+class StepTrace:
+    """Detached simulator states and decision for one diagnostic step."""
+
+    step: int
+    pre_env: AbstractEnv
+    post_env: AbstractEnv
+    waypoints: np.ndarray | None
+    safety_reason: str | None
+    command: ControlCommand
+    recorded: Step
+
+
+type StepCallback = Callable[[StepTrace], None]
+
+
 def evaluate_episode(
-    config: Config, seed: int, policy: tuple[nn.Module, Normalizer] | None = None
+    config: Config,
+    seed: int,
+    policy: tuple[nn.Module, Normalizer] | None = None,
+    *,
+    step_callback: StepCallback | None = None,
+    trace_steps: range | None = None,
 ) -> Config:
-    """Run one seed with native IDM/MOBIL (None) or a learned waypoint policy."""
+    """Run one seed; optionally report detached traces for the selected one-based steps."""
     settings = config["env"]
     driver = LearnedDriver(config, *policy) if policy is not None else None
     dt = config["sequence"]["dt"]
@@ -178,18 +253,38 @@ def evaluate_episode(
 
         position, lane = ego.position.copy(), ego.lane_index
         for step in range(1, horizon + 1):
-            action = idle if driver is None else driver.act(env, step)
+            callback = step_callback if trace_steps is None or step in trace_steps else None
+            action = idle if driver is None else driver.act(env, step, trace=callback is not None)
+            pre_env = deepcopy(env) if callback is not None else None
             _, _, terminated, truncated, _ = wrapped.step(action)
-            steps.append(
-                Step(
-                    speed=ego.speed,
-                    acceleration=ego.action["acceleration"],
-                    steering=ego.action["steering"],
-                    distance=dist(position, ego.position),
-                    off_road=not ego.on_road,
-                    lane_changed=ego.lane_index != lane,
-                )
+            recorded = Step(
+                speed=ego.speed,
+                acceleration=ego.action["acceleration"],
+                steering=ego.action["steering"],
+                distance=dist(position, ego.position),
+                off_road=not ego.on_road,
+                lane_changed=ego.lane_index != lane,
             )
+            steps.append(recorded)
+            if callback is not None:
+                assert pre_env is not None
+                command = (
+                    driver.last_command
+                    if driver is not None
+                    else ControlCommand(recorded.acceleration, recorded.steering)
+                )
+                assert command is not None
+                callback(
+                    StepTrace(
+                        step=step,
+                        pre_env=pre_env,
+                        post_env=deepcopy(env),
+                        waypoints=driver.last_waypoints if driver is not None else None,
+                        safety_reason=driver.last_reason if driver is not None else None,
+                        command=command,
+                        recorded=recorded,
+                    )
+                )
             if terminated or truncated or ego.crashed:
                 break
             position, lane = ego.position.copy(), ego.lane_index
