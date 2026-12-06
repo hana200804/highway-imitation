@@ -15,8 +15,8 @@ dagger:
   episodes_per_iteration: 24
   seed_start: 1000  # Iterations 1 to 3 use [1000, 1072); v1 used [0, 264).
   mixing_seed: 42
-  relabel_every: 1  # Keep all expert futures; 2 saves a future on alternating frames.
-train:
-  epochs: 40
-  patience: 8
-  batch_size: 128
+  relabel_every: 2  # Keep commands on every frame, label futures on alternating frames.
+  workers: 6
+  intermediate_training_seeds: [0]
+  evaluation_config: eval_closed_loop.yaml
+  baseline_episodes: eval/closed_loop_v1_20261206T142345573645Z/episodes.csv

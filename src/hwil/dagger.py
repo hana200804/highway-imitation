@@ -359,16 +359,30 @@ class DaggerRecorder:
         )
         return label
 
-    def end_episode(self) -> None:
+    def end_episode(self) -> Episode:
         """Keep the completed episode, including its final crash frame if present."""
         if self._active is None or not self._active.frames:
             raise RuntimeError("No recorded episode to finish")
         active = self._active
         arrays = _pack_frames(active.frames, self.prediction_steps)
-        self._episodes[active.seed] = Episode(arrays, active.env_config)
+        episode = Episode(arrays, active.env_config)
+        self._active = None
+        self.add_episode(active.seed, episode)
         if arrays["crashed"].any():
             LOGGER.warning("Keeping DAgger crash in %s episode seed %s", self.version, active.seed)
-        self._active = None
+        return episode
+
+    def add_episode(self, seed: int, episode: Episode) -> None:
+        """Accept a completed episode collected in another process."""
+        if seed not in self.seeds or seed in self._episodes:
+            raise ValueError(f"Undeclared or already-recorded seed: {seed}")
+        if episode.arrays["expert_future"].shape != (
+            len(episode.arrays["t"]),
+            self.prediction_steps,
+            6,
+        ):
+            raise ValueError("Collected episode does not match the recorder horizon")
+        self._episodes[seed] = episode
 
     def save(self) -> Path:
         """Write a new dataset version after every declared episode is finished."""
