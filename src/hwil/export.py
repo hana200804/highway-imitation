@@ -20,6 +20,12 @@ from numpy.typing import NDArray
 from torch import nn
 
 from hwil.config import Config, load_config
+from hwil.controller import (
+    ControlCommand,
+    PurePursuitController,
+    load_controller_config,
+    to_env_action,
+)
 from hwil.dataset import (
     EGO_FEATURE_DIM,
     NBR_FEATURE_DIM,
@@ -28,13 +34,16 @@ from hwil.dataset import (
     compute_file_sha256,
 )
 from hwil.models import build_model
+from hwil.safety import SafetyConfig, SafetyLayer, SafetyReason
 from hwil.train import load_checkpoint
 
 CONTRACT_VERSION = "hwil-waypoints-v1"
-DEFAULT_MAX_AGE_S = 0.5
+DEFAULT_MAX_AGE_S = SafetyConfig().max_obs_age_s
 DEFAULT_DT_TOLERANCE_S = 0.001
+DEFAULT_CONTROLLER_CONFIG = Path(__file__).resolve().parents[2] / "configs" / "controller.yaml"
 LOGGER = logging.getLogger(__name__)
 _REQUIRED_FILES = {"model.pt", "config.yaml", "normalizer.json", "tokenizer.json"}
+_CONTROLLER_FILE = "controller.yaml"
 _SCRIPT_FILE = "model.torchscript.pt"
 _FRAME_FIELDS = ("t", "ego", "neighbors", "neighbor_mask")
 _MODEL_INPUTS = ("ego_hist", "nbr_hist", "nbr_mask")
@@ -97,14 +106,21 @@ def export_release(
     out_dir: str | Path,
     *,
     quantize: bool = False,
+    controller_config: str | Path = DEFAULT_CONTROLLER_CONFIG,
 ) -> Path:
-    """Export a Phase 4 checkpoint to a CPU release and return its manifest path."""
+    """Export a CPU policy with controller and safety settings and return its manifest path."""
     checkpoint_path = Path(checkpoint)
     model, payload = load_checkpoint(checkpoint_path)
     config = {
         **payload["run_config"],
         **payload["model_config"],
-        "inference": {"max_age_s": DEFAULT_MAX_AGE_S, "dt_tolerance_s": DEFAULT_DT_TOLERANCE_S},
+        "inference": {"dt_tolerance_s": DEFAULT_DT_TOLERANCE_S},
+    }
+    control = load_controller_config(controller_config)
+    control_settings = {
+        "controller": control["controller"],
+        "safety": control["safety"],
+        "env": {"config": {"action": control["env"]["config"]["action"]}},
     }
     normalizer = Normalizer.from_dict(payload["normalization_stats"])
     provenance = (payload["data_version"], payload["split_file_sha256"])
@@ -125,6 +141,9 @@ def export_release(
         torch.save(model.state_dict(), staging / "model.pt")
         (staging / "config.yaml").write_text(
             yaml.safe_dump(config, sort_keys=False), encoding="utf-8"
+        )
+        (staging / _CONTROLLER_FILE).write_text(
+            yaml.safe_dump(control_settings, sort_keys=False), encoding="utf-8"
         )
         normalizer.save(staging / "normalizer.json")
         has_tokenizer = _write_tokenizer(checkpoint_path, payload, staging / "tokenizer.json")
@@ -157,11 +176,13 @@ def export_release(
         return (staging / "manifest.json").replace(output / "manifest.json")
 
 
-def _load_release(directory: Path) -> tuple[nn.Module, Config, Normalizer, Config]:
+def _load_release(directory: Path) -> tuple[nn.Module, Config, Normalizer, Config, Config]:
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     if manifest["io_contract_version"] != CONTRACT_VERSION:
         raise ValueError(f"Unsupported I/O contract: {manifest['io_contract_version']!r}")
     expected = _REQUIRED_FILES.copy()
+    if _CONTROLLER_FILE in manifest["files"]:
+        expected.add(_CONTROLLER_FILE)
     if manifest["torchscript"] == "traced":
         expected.add(_SCRIPT_FILE)
     if manifest["files"].keys() != expected:
@@ -172,6 +193,15 @@ def _load_release(directory: Path) -> tuple[nn.Module, Config, Normalizer, Confi
             raise ValueError(f"Release SHA-256 mismatch or missing file: {filename}")
 
     config = load_config(directory / "config.yaml")
+    if _CONTROLLER_FILE in expected:
+        control_settings = load_config(directory / _CONTROLLER_FILE)
+    else:
+        # Older v1 releases bundled only the input-age limit and model configuration.
+        control_settings = {
+            "controller": {},
+            "safety": {"max_obs_age_s": config["inference"]["max_age_s"]},
+            "env": {"config": {"action": {}}},
+        }
     normalizer = Normalizer.load(directory / "normalizer.json")
     if (normalizer.data_version, normalizer.split_file_sha256) != (
         manifest["data_version"],
@@ -188,20 +218,25 @@ def _load_release(directory: Path) -> tuple[nn.Module, Config, Normalizer, Confi
     elif manifest["quantization"] is not None:
         raise ValueError(f"Unsupported quantization: {manifest['quantization']!r}")
     model.load_state_dict(torch.load(directory / "model.pt", map_location="cpu", weights_only=True))
-    return model, config, normalizer, manifest
+    return model, config, normalizer, manifest, control_settings
 
 
 class PredictionReason(StrEnum):
-    OK = "OK"
+    OK = SafetyReason.OK
     WRONG_HISTORY_LENGTH = "WRONG_HISTORY_LENGTH"
-    BAD_SHAPE = "BAD_SHAPE"
+    BAD_SHAPE = SafetyReason.BAD_SHAPE
     BAD_DTYPE = "BAD_DTYPE"
     NON_FINITE = "NON_FINITE"
     NON_MONOTONIC_TIMESTAMPS = "NON_MONOTONIC_TIMESTAMPS"
     BAD_TIMESTEP = "BAD_TIMESTEP"
     INVALID_CLOCK = "INVALID_CLOCK"
     FUTURE_TIMESTAMP = "FUTURE_TIMESTAMP"
-    STALE_INPUT = "STALE_INPUT"
+    NAN_OR_INF = SafetyReason.NAN_OR_INF
+    INFEASIBLE_SPEED = SafetyReason.INFEASIBLE_SPEED
+    INFEASIBLE_ACCEL = SafetyReason.INFEASIBLE_ACCEL
+    INFEASIBLE_LATERAL_JUMP = SafetyReason.INFEASIBLE_LATERAL_JUMP
+    BACKWARDS = SafetyReason.BACKWARDS
+    STALE_OBSERVATION = SafetyReason.STALE_OBSERVATION
 
 
 class PredictionInputError(ValueError):
@@ -213,11 +248,14 @@ class PredictionInputError(ValueError):
         detail: str,
         timestamp: float | None = None,
         observation_age_s: float | None = None,
+        *,
+        ego_speed: float | None = None,
     ) -> None:
         super().__init__(detail)
         self.reason = reason
         self.timestamp = timestamp
         self.observation_age_s = observation_age_s
+        self.ego_speed = ego_speed
 
 
 @dataclass(frozen=True)
@@ -229,6 +267,9 @@ class Prediction:
     accepted: bool
     reason: PredictionReason
     detail: str | None = None
+    fallback_command: ControlCommand | None = None
+    command: ControlCommand | None = None
+    env_action: NDArray[np.float32] | None = None
 
 
 class Predictor:
@@ -241,14 +282,20 @@ class Predictor:
         max_age_s: float | None = None,
         dt_tolerance_s: float | None = None,
     ) -> None:
-        self.model, self.config, self.normalizer, self.manifest = _load_release(Path(release_dir))
+        self.model, self.config, self.normalizer, self.manifest, control = _load_release(
+            Path(release_dir)
+        )
         sequence = self.config["sequence"]
         self.history_frames = int(sequence["history_frames"])
         self.prediction_steps = int(sequence["prediction_steps"])
         self.dt = float(sequence["dt"])
         self.max_neighbors = int(self.config["data"]["neighbors"])
         settings = self.config["inference"]
-        self.max_age_s = settings["max_age_s"] if max_age_s is None else max_age_s
+        self.max_age_s = (
+            control["safety"].get("max_obs_age_s", DEFAULT_MAX_AGE_S)
+            if max_age_s is None
+            else max_age_s
+        )
         self.dt_tolerance_s = (
             settings["dt_tolerance_s"] if dt_tolerance_s is None else dt_tolerance_s
         )
@@ -256,6 +303,15 @@ class Predictor:
             raise ValueError("max_age_s must be finite and non-negative")
         if not (isfinite(self.dt) and 0 <= self.dt_tolerance_s < self.dt):
             raise ValueError("dt_tolerance_s must be non-negative and smaller than dt")
+        control["sequence"] = sequence
+        control["safety"]["max_obs_age_s"] = self.max_age_s
+        self.safety = SafetyLayer.from_config(control)
+        self.controller = PurePursuitController.from_config(control)
+        self._action_config = control["env"]["config"]["action"]
+
+    def reset_controller(self) -> None:
+        """Clear the controller's PID and rate limits between observation streams."""
+        self.controller.reset()
 
     def _check_length(self, length: int) -> None:
         if length != self.history_frames:
@@ -313,6 +369,12 @@ class Predictor:
     ) -> tuple[dict[str, torch.Tensor], float, float]:
         """Validate and preprocess a batch of one, or raise PredictionInputError."""
         now = time() if now is None else now
+        batch, timestamp, age, _ = self._prepare_batch(history, now)
+        return batch, timestamp, age
+
+    def _prepare_batch(
+        self, history: History, now: float
+    ) -> tuple[dict[str, torch.Tensor], float, float, float]:
         if (
             isinstance(now, bool)
             or not isinstance(now, (float, int, np.floating, np.integer))
@@ -320,15 +382,19 @@ class Predictor:
         ):
             raise PredictionInputError(PredictionReason.INVALID_CLOCK, "now must be finite seconds")
         arrays = self._history_arrays(history)
+        speed = float(arrays["ego"][-1, 3])
         times = arrays["t"].astype(np.float64, copy=False)
         if np.any(times[1:] <= times[:-1]):
             raise PredictionInputError(
-                PredictionReason.NON_MONOTONIC_TIMESTAMPS, "t must strictly increase"
+                PredictionReason.NON_MONOTONIC_TIMESTAMPS,
+                "t must strictly increase",
+                ego_speed=speed,
             )
         if np.any(np.abs(np.diff(times) - self.dt) > self.dt_tolerance_s):
             raise PredictionInputError(
                 PredictionReason.BAD_TIMESTEP,
                 f"Expected intervals of {self.dt} ± {self.dt_tolerance_s} seconds",
+                ego_speed=speed,
             )
         timestamp = float(times[-1])
         age = float(now - timestamp)
@@ -338,13 +404,15 @@ class Predictor:
                 "now precedes the last observation timestamp",
                 timestamp,
                 age,
+                ego_speed=speed,
             )
         if age > self.max_age_s:
             raise PredictionInputError(
-                PredictionReason.STALE_INPUT,
+                PredictionReason.STALE_OBSERVATION,
                 f"Observation age {age:.6f} s exceeds {self.max_age_s} s",
                 timestamp,
                 age,
+                ego_speed=speed,
             )
 
         # build_window also computes a target. These internal rows only satisfy that API.
@@ -368,38 +436,65 @@ class Predictor:
             )
         if not all(np.isfinite(normalized[key]).all() for key in ("ego_hist", "nbr_hist")):
             raise PredictionInputError(
-                PredictionReason.NON_FINITE, "Normalized input contains NaN or inf", timestamp, age
+                PredictionReason.NON_FINITE,
+                "Normalized input contains NaN or inf",
+                timestamp,
+                age,
+                ego_speed=speed,
             )
         batch = {key: torch.from_numpy(normalized[key]).unsqueeze(0) for key in _MODEL_INPUTS}
-        return batch, timestamp, age
+        return batch, timestamp, age, speed
 
     @torch.inference_mode()
     def predict(
-        self, history: History, instruction: str | None = None, now: float | None = None
+        self,
+        history: History,
+        instruction: str | None = None,
+        now: float | None = None,
+        *,
+        return_command: bool = False,
     ) -> Prediction:
-        """Predict ego-frame metres. Phase 4 policies ignore the optional instruction."""
+        """Validate ego-frame waypoints and optionally compute a simulator command."""
         started = perf_counter_ns()
+        now = time() if now is None else now
+        waypoints = None
+        command = None
+        fallback = None
+        detail = None
         try:
-            batch, timestamp, age = self.prepare_batch(history, now)
+            batch, timestamp, age, speed = self._prepare_batch(history, now)
         except PredictionInputError as exc:
-            return Prediction(
-                None,
-                exc.timestamp,
-                exc.observation_age_s,
-                (perf_counter_ns() - started) / 1e6,
-                False,
-                exc.reason,
-                str(exc),
-            )
-        normalized = self.model(batch).squeeze(0)
-        waypoints = self.normalizer.denormalize_target(normalized).numpy()
-
-        # Phase 5 hook: pass these candidates through SafetyLayer before accepting.
+            timestamp, age = exc.timestamp, exc.observation_age_s
+            reason, detail = exc.reason, str(exc)
+            fallback = self.safety.fallback_for_speed(exc.ego_speed)
+        else:
+            normalized = self.model(batch)
+            if normalized.shape == (1, self.prediction_steps, 2):
+                waypoints = self.normalizer.denormalize_target(normalized[0]).numpy()
+            else:
+                waypoints = np.empty((0, 2), dtype=np.float32)
+            decision = self.safety.check(waypoints, timestamp, now, speed)
+            reason = PredictionReason(decision.reason)
+            if decision.accepted:
+                if return_command:
+                    command = self.controller.step(waypoints, speed)
+            else:
+                fallback = decision.fallback
+        if fallback is not None:
+            self.reset_controller()
+            waypoints = None
+            if return_command:
+                command = fallback
+        env_action = to_env_action(*command, self._action_config) if command is not None else None
         return Prediction(
             waypoints,
             timestamp,
             age,
             (perf_counter_ns() - started) / 1e6,
-            True,
-            PredictionReason.OK,
+            fallback is None,
+            reason,
+            detail,
+            fallback,
+            command,
+            env_action,
         )
