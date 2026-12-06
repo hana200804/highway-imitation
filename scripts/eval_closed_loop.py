@@ -13,50 +13,13 @@ from time import perf_counter
 import torch
 
 from hwil.config import Config, load_config, resolve_data_root, save_run_config
-from hwil.controller import load_controller_config
-from hwil.data import load_data_config
 from hwil.dataset import Normalizer, compute_file_sha256, load_dataset_metadata
-from hwil.eval import evaluate_episode, held_out_seeds
+from hwil.eval import evaluate_episode, held_out_seeds, load_eval_config
 from hwil.eval_report import POLICIES, write_report
 from hwil.train import load_checkpoint
 
 REPO_DIR = Path(__file__).resolve().parents[1]
 type Job = tuple[str, str, int | None, int]
-
-
-def load_eval_config(path: Path) -> Config:
-    """Use collection settings for traffic and controller settings for learned actions."""
-    config = load_config(path)
-    data = load_data_config(path.parent / config["data_config"])
-    control = load_controller_config(path.parent / config["controller_config"])
-    traffic = config["evaluation"]["traffic"]
-    if traffic.keys() != {"normal", "dense"} or traffic["normal"]:
-        raise ValueError("Use the unchanged collection settings for normal traffic")
-    if set(traffic["dense"]) - {"vehicles_density", "vehicles_count"}:
-        raise ValueError("Dense traffic may only vary vehicle density or count")
-    if (
-        not traffic["dense"]
-        or any(value < data["env"]["config"][key] for key, value in traffic["dense"].items())
-        or not any(value > data["env"]["config"][key] for key, value in traffic["dense"].items())
-    ):
-        raise ValueError("Dense traffic must increase vehicle density or count")
-    training_seeds = config["evaluation"]["training_seeds"]
-    if not training_seeds or len(set(training_seeds)) != len(training_seeds):
-        raise ValueError("training_seeds must contain distinct checkpoint seeds")
-    if config["evaluation"]["workers"] < 1:
-        raise ValueError("At least one worker is required")
-    return {
-        **config,
-        "data": data["data"],
-        "sequence": data["sequence"],
-        "controller": control["controller"],
-        "safety": control["safety"],
-        "learned_action": control["env"]["config"]["action"],
-        "traffic_envs": {
-            name: {"id": data["env"]["id"], "config": {**data["env"]["config"], **overrides}}
-            for name, overrides in traffic.items()
-        },
-    }
 
 
 def _checkpoint_path(data_root: Path, policy: str, seed: int) -> Path:

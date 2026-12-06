@@ -1,9 +1,10 @@
 """Run closed-loop HighwayEnv rollouts and measure the ego's applied actions."""
 
 from collections import deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from math import ceil, dist, isclose
+from pathlib import Path
 from statistics import mean
 from time import perf_counter
 from typing import Protocol
@@ -15,9 +16,20 @@ from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.envs.common.action import ContinuousAction
 from torch import Tensor, nn
 
-from hwil.config import Config
-from hwil.controller import ControlCommand, PurePursuitController, to_env_action
-from hwil.data import EVAL_SEED_START, WorldFrame, capture_world_frame, install_idm_ego
+from hwil.config import Config, load_config
+from hwil.controller import (
+    ControlCommand,
+    PurePursuitController,
+    load_controller_config,
+    to_env_action,
+)
+from hwil.data import (
+    EVAL_SEED_START,
+    WorldFrame,
+    capture_world_frame,
+    install_idm_ego,
+    load_data_config,
+)
 from hwil.dataset import Normalizer, build_history
 from hwil.safety import SafetyLayer, SafetyReason
 
@@ -30,6 +42,41 @@ class InstructionSource(Protocol):
     def after_step(self, env: AbstractEnv) -> None: ...
 
     def metrics(self) -> Config: ...
+
+
+def load_eval_config(path: Path) -> Config:
+    """Use collection settings for traffic and controller settings for learned actions."""
+    config = load_config(path)
+    data = load_data_config(path.parent / config["data_config"])
+    control = load_controller_config(path.parent / config["controller_config"])
+    traffic = config["evaluation"]["traffic"]
+    if traffic.keys() != {"normal", "dense"} or traffic["normal"]:
+        raise ValueError("Use the unchanged collection settings for normal traffic")
+    if set(traffic["dense"]) - {"vehicles_density", "vehicles_count"}:
+        raise ValueError("Dense traffic may only vary vehicle density or count")
+    if (
+        not traffic["dense"]
+        or any(value < data["env"]["config"][key] for key, value in traffic["dense"].items())
+        or not any(value > data["env"]["config"][key] for key, value in traffic["dense"].items())
+    ):
+        raise ValueError("Dense traffic must increase vehicle density or count")
+    training_seeds = config["evaluation"]["training_seeds"]
+    if not training_seeds or len(set(training_seeds)) != len(training_seeds):
+        raise ValueError("training_seeds must contain distinct checkpoint seeds")
+    if config["evaluation"]["workers"] < 1:
+        raise ValueError("At least one worker is required")
+    return {
+        **config,
+        "data": data["data"],
+        "sequence": data["sequence"],
+        "controller": control["controller"],
+        "safety": control["safety"],
+        "learned_action": control["env"]["config"]["action"],
+        "traffic_envs": {
+            name: {"id": data["env"]["id"], "config": {**data["env"]["config"], **overrides}}
+            for name, overrides in traffic.items()
+        },
+    }
 
 
 def held_out_seeds(start: int, count: int, data_seeds: Iterable[int]) -> range:
@@ -175,6 +222,7 @@ def evaluate_episode(
     policy: tuple[nn.Module, Normalizer] | None = None,
     *,
     instruction_source: InstructionSource | None = None,
+    prepare_env: Callable[[AbstractEnv], None] | None = None,
 ) -> Config:
     """Run one seed with native IDM/MOBIL (None) or a learned waypoint policy."""
     settings = config["env"]
@@ -194,6 +242,8 @@ def evaluate_episode(
             raise ValueError("Evaluation requires a single ego and a positive duration")
         horizon = ceil(env.config["duration"] * policy_hz)
         wrapped.reset(seed=seed)
+        if prepare_env is not None:
+            prepare_env(env)
         if driver is None:
             ego = install_idm_ego(env)
             idle = env.action_type.actions_indexes["IDLE"]
