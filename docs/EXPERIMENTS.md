@@ -245,3 +245,17 @@ Lượt lặp lại cho cùng ADE ở cả bốn gói. Độ trễ tuyệt đố
 | **Lệnh chạy** | `scripts/bench_latency.py --threads 1 --return-command` với gói Transformer fp32. [Lệnh đầy đủ](../release/README.md#tái-tạo-phép-đo-v1) |
 | **Kết quả** | Lượt thử đầu dừng với `INFEASIBLE_ACCEL` tại lịch sử đầu tiên. Lượt sau đo trên lịch sử được chấp nhận đầu tiên, với p50/p95 của `predict` là 3,56095 / 10,753215 ms. Lệnh đo mất 19,33 s. Các tiến trình Python chạy sẵn dùng khoảng 105,67 s CPU giữa hai lần đọc bộ đếm tải. [Kết quả và tải máy](../results/latency_v1.md) |
 | **Kết luận** | Đã đo đường suy luận đến action với tải nền thực tế. Cần đo cùng hệ điều hành, tải nền và lịch sử để tách chi phí riêng của SafetyLayer và controller. |
+
+### EXP-16 — Phát lại các tình huống thất bại closed-loop
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-07 |
+| **Giả thuyết** | Phát lại cùng seed và checkpoint của Phase 5 sẽ tái hiện hai vụ va chạm của Transformer và tình huống MLP dừng do phanh dự phòng. Quỹ đạo Expert từ cùng trạng thái giúp đối chiếu các waypoint. |
+| **Config** | `configs/eval_closed_loop.yaml` tại commit `26718f5`. GIF ghi 5 khung mỗi giây, với 1 khung cho mỗi bước được chọn. |
+| **Phiên bản dữ liệu** | Checkpoint và thống kê chuẩn hóa từ v1, như EXP-06 và EXP-07. |
+| **Lệnh chạy** | Bốn lệnh `scripts/render_episode.py` trong [hướng dẫn tạo GIF](../results/gifs/README.md#tạo-lại-gif). |
+| **Kết quả** | Transformer va chạm ở bước 15 và 131 trong hai tập normal. MLP chạy đủ 150 bước trong dense, đi 229,40 m và kích hoạt phanh dự phòng 135 lần. Expert chạy đủ 150 bước trên cùng seed normal với ca tông đuôi và đi 664,11 m. [Bốn đoạn phát lại](../results/gifs/README.md) |
+| **Kết luận** | Bộ lọc waypoint chấp nhận các dự đoán ở cả hai vụ va chạm. Tập MLP cho thấy số lần phanh đáng kể đi kèm mất khả năng tiến về phía trước dù xe tránh được va chạm. |
+
+Bốn GIF có tổng dung lượng 1.153.068 byte. Trong lượt xuất trên Windows, thời gian phát lại và ghi ảnh cho từng GIF theo thứ tự các lệnh là 33,39 s, 88,15 s, 81,30 s và 52,20 s. Các lượt chạy tuần tự với một luồng PyTorch.

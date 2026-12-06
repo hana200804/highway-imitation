@@ -2,6 +2,7 @@
 
 from collections import deque
 from collections.abc import Callable, Iterable, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
 from math import ceil, dist, isclose
 from pathlib import Path
@@ -122,13 +123,16 @@ class LearnedDriver:
         self.warmup_steps = 0
         self.inference_ms: list[float] = []
         self.obs_age_ms: list[float] = []
+        self.last_waypoints: np.ndarray | None = None
         self.last_reason: str | None = None
+        self.last_command: ControlCommand | None = None
         self.first_rejection_step: int | None = None
 
     @torch.inference_mode()
-    def act(self, env: AbstractEnv, step: int) -> np.ndarray:
+    def act(self, env: AbstractEnv, step: int, *, trace: bool = False) -> np.ndarray:
         obs_timestamp = perf_counter()
         self.history.append(capture_world_frame(env, self.neighbors))
+        waypoints = None
         if len(self.history) < self.history.maxlen:
             self.warmup_steps += 1
             self.last_reason = "WARMUP"
@@ -153,6 +157,9 @@ class LearnedDriver:
                     self.first_rejection_step = step
                 self.controller.reset()
                 command = decision.fallback
+        if trace:
+            self.last_waypoints = waypoints.copy() if waypoints is not None else None
+            self.last_command = command
         return to_env_action(*command, env.action_type)
 
 
@@ -224,6 +231,22 @@ class RolloutHook(Protocol):
     def finish(self, *, terminated: bool, truncated: bool) -> None: ...
 
 
+@dataclass(frozen=True)
+class StepTrace:
+    """Detached simulator states and decision for one diagnostic step."""
+
+    step: int
+    pre_env: AbstractEnv
+    post_env: AbstractEnv
+    waypoints: np.ndarray | None
+    safety_reason: str | None
+    command: ControlCommand
+    recorded: Step
+
+
+type StepCallback = Callable[[StepTrace], None]
+
+
 def evaluate_episode(
     config: Config,
     seed: int,
@@ -232,8 +255,10 @@ def evaluate_episode(
     instruction_source: InstructionSource | None = None,
     prepare_env: Callable[[AbstractEnv], None] | None = None,
     hook: RolloutHook | None = None,
+    step_callback: StepCallback | None = None,
+    trace_steps: range | None = None,
 ) -> Config:
-    """Run one seed with native IDM/MOBIL (None) or a learned waypoint policy."""
+    """Run one seed; optionally report detached traces for the selected one-based steps."""
     settings = config["env"]
     if instruction_source is not None and policy is None:
         raise ValueError("An instruction source requires a learned policy")
@@ -267,22 +292,42 @@ def evaluate_episode(
 
         position, lane = ego.position.copy(), ego.lane_index
         for step in range(1, horizon + 1):
-            action = idle if driver is None else driver.act(env, step)
+            callback = step_callback if trace_steps is None or step in trace_steps else None
+            action = idle if driver is None else driver.act(env, step, trace=callback is not None)
             if hook is not None:
                 action = hook.action(env, action)
+            pre_env = deepcopy(env) if callback is not None else None
             _, _, terminated, truncated, _ = wrapped.step(action)
             if instruction_source is not None:
                 instruction_source.after_step(env)
-            steps.append(
-                Step(
-                    speed=ego.speed,
-                    acceleration=ego.action["acceleration"],
-                    steering=ego.action["steering"],
-                    distance=dist(position, ego.position),
-                    off_road=not ego.on_road,
-                    lane_changed=ego.lane_index != lane,
-                )
+            recorded = Step(
+                speed=ego.speed,
+                acceleration=ego.action["acceleration"],
+                steering=ego.action["steering"],
+                distance=dist(position, ego.position),
+                off_road=not ego.on_road,
+                lane_changed=ego.lane_index != lane,
             )
+            steps.append(recorded)
+            if callback is not None:
+                assert pre_env is not None
+                command = (
+                    driver.last_command
+                    if driver is not None
+                    else ControlCommand(recorded.acceleration, recorded.steering)
+                )
+                assert command is not None
+                callback(
+                    StepTrace(
+                        step=step,
+                        pre_env=pre_env,
+                        post_env=deepcopy(env),
+                        waypoints=driver.last_waypoints if driver is not None else None,
+                        safety_reason=driver.last_reason if driver is not None else None,
+                        command=command,
+                        recorded=recorded,
+                    )
+                )
             if terminated or truncated or ego.crashed:
                 break
             position, lane = ego.position.copy(), ego.lane_index

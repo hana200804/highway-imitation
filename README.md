@@ -126,6 +126,8 @@ Ba vòng ghi `v1-dagger1` đến `v1-dagger3` dưới `$HWIL_DATA_ROOT/datasets/
 
 ## Kết quả
 
+[GIF phát lại ba tình huống thất bại và một lượt Expert](results/gifs/README.md)
+
 Ở vòng DAgger cuối, tỷ lệ va chạm qua ba seed huấn luyện giảm từ 32,33 ± 27,65% xuống 28,33 ± 20,50% ở mật độ thường. Ở mật độ cao, tỷ lệ tăng từ 68,33 ± 19,50% lên 78,67 ± 21,22%. [EXP-09 và cấu hình tái lập](docs/EXPERIMENTS.md#exp-09--ba-vòng-dagger-và-so-sánh-ghép-cặp-với-behavior-cloning)
 
 Các giai đoạn tiếp theo sẽ đo tỷ lệ tuân thủ lệnh ngôn ngữ và độ trễ suy luận CPU (`p50`/`p95`). Các bảng của Behavior Cloning ghi sai số waypoint, tỷ lệ va chạm, quãng đường, tốc độ, `jerk`, lệch làn và `fallback`. [Bảng open-loop v1](results/open_loop_v1.md) · [Bảng closed-loop v1](results/closed_loop_v1.md)
