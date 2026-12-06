@@ -86,7 +86,7 @@ def _write_tables(output_dir, version, split_hash, rows):
         "",
         "Kết quả mô hình là trung bình ± độ lệch chuẩn mẫu qua ba seed 0, 1 và 2. "
         "Mốc vận tốc không đổi được tính một lần trên cùng hai tập dữ liệu. "
-        "Thời gian là trung bình từ lúc gọi vòng huấn luyện đến khi lưu xong checkpoint tốt nhất.",
+        "Thời gian bao gồm toàn bộ vòng huấn luyện, đánh giá xác thực và lưu checkpoint.",
         "",
         f"SHA-256 của `split.json` là `{split_hash}`.",
         "",
