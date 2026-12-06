@@ -24,3 +24,5 @@ Bên dưới `$HWIL_DATA_ROOT/datasets/`, mỗi phiên bản mới có các tệ
 Mỗi cửa sổ dùng `K = 5` khung thật đến `t` và `N = 10` điểm đích với `dt = 0,2 s`. Đích của cửa sổ DAgger lấy tọa độ `x, y` từ nhánh chuyên gia, quy chiếu về xe chủ của episode sống tại `t`. Vì nhãn được sinh riêng cho từng khung, một khung sát cuối episode vẫn dùng được khi có đủ lịch sử và nhãn hợp lệ. Một episode ngắn hoặc bị va chạm vẫn nằm trên đĩa kể cả khi nó tạo ra ít cửa sổ train.
 
 Runner Phase 6B có thể nối `start_episode`, `record_frame`, `end_episode` và `save` của `DaggerRecorder` vào vòng thu thập. `make_dagger_dataloaders` trả các bộ nạp train, val và test, với bộ chuẩn hóa ở `loaders["train"].dataset.normalizer`. Khi lưu checkpoint, đặt `data.version` theo `normalizer.data_version` để giữ đúng phiên bản dữ liệu gộp.
+
+Một phép đo nhanh với seed 1000 và 50 xe lân cận mất 936,61 ms cho một lần gọi `expert_relabel` sau bước điều khiển đầu tiên. Phép đo gồm sao chép môi trường và mô phỏng đủ 10 bước chuyên gia.
