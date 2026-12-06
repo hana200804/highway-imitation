@@ -1,0 +1,6 @@
+extends: ../configs/model_mlp.yaml
+train:
+  batch_size: 8
+  epochs: 8
+  patience: 8
+  num_threads: 1
