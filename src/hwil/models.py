@@ -6,6 +6,7 @@ import torch
 from torch import Tensor, nn
 
 from hwil.config import Config
+from hwil.language import WordTokenizer
 
 _VEHICLE_FEATURES = 6
 _WAYPOINT_COORDINATES = 2
@@ -48,6 +49,9 @@ class CausalTransformerPolicy(nn.Module):
         num_layers: int,
         dim_feedforward: int,
         dropout: float,
+        language: bool = False,
+        instruction_vocab_size: int | None = None,
+        instruction_max_length: int | None = None,
     ) -> None:
         super().__init__()
         self.prediction_steps = prediction_steps
@@ -69,6 +73,14 @@ class CausalTransformerPolicy(nn.Module):
         )
         self.encoder = nn.TransformerEncoder(layer, num_layers, enable_nested_tensor=False)
         self.waypoint_head = nn.Linear(d_model, prediction_steps * _WAYPOINT_COORDINATES)
+        self.instruction_embedding = None
+        if language:
+            if not instruction_vocab_size or not instruction_max_length:
+                raise ValueError("Language conditioning requires tokenizer dimensions")
+            self.instruction_embedding = nn.Embedding(
+                instruction_vocab_size, d_model, padding_idx=WordTokenizer.PAD_ID
+            )
+            self.instruction_position = nn.Embedding(instruction_max_length, d_model)
 
     def encode_history(
         self,
@@ -116,6 +128,13 @@ class CausalTransformerPolicy(nn.Module):
         prefix_tokens: Tensor | None = None,
         prefix_mask: Tensor | None = None,
     ) -> Tensor:
+        if self.instruction_embedding is not None and prefix_tokens is None:
+            if prefix_mask is not None:
+                raise ValueError("prefix_mask requires prefix_tokens")
+            ids = batch["instr_tokens"]
+            positions = torch.arange(ids.size(1), device=ids.device)
+            prefix_tokens = self.instruction_embedding(ids) + self.instruction_position(positions)
+            prefix_mask = batch["instr_mask"]
         hidden = self.encode_history(batch, prefix_tokens=prefix_tokens, prefix_mask=prefix_mask)
         predictions = self.waypoint_head(hidden[:, -1])
         return predictions.unflatten(-1, (self.prediction_steps, _WAYPOINT_COORDINATES))

@@ -138,20 +138,25 @@ class WordTokenizer:
     def decode(self, ids: Sequence[int] | np.ndarray) -> str:
         return " ".join(self._tokens[index] for index in ids if index != self.PAD_ID)
 
-    def save(self, path: str | Path) -> None:
-        payload = {
+    def to_dict(self) -> dict:
+        return {
             "version": self.VERSION,
             "max_length": self.max_length,
-            "vocab": self._vocab,
+            "vocab": dict(self._vocab),
         }
-        Path(path).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
     @classmethod
-    def load(cls, path: str | Path) -> "WordTokenizer":
-        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    def from_dict(cls, payload: Mapping) -> "WordTokenizer":
         if payload["version"] != cls.VERSION:
             raise ValueError(f"Unsupported tokenizer version: {payload['version']!r}")
         return cls(payload["vocab"], payload["max_length"])
+
+    def save(self, path: str | Path) -> None:
+        Path(path).write_text(json.dumps(self.to_dict(), indent=2) + "\n", encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: str | Path) -> "WordTokenizer":
+        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
 class Reason(StrEnum):
