@@ -29,7 +29,7 @@ Be honest about scope: this is a **language-conditioned driving policy** over st
 - **Honest reporting:** Actually execute runs and report real measurements (`mean ± std` across seeds where required, plus wall-clock time). Never invent, cherry-pick, or round up numbers. Log every experiment—including failed hypotheses and negative results—in `docs/EXPERIMENTS.md`.
 
 ## Git & Workflow Hygiene
-- **Phase-by-phase delivery:** One branch per phase (`feat/0X-name`, `docs/0X-name`), reviewed via PR into `main` and integrated with a merge commit. Do not build future phases ahead of schedule.
+- **Phase-by-phase delivery:** One branch per phase (`feat/0X-name`, `docs/0X-name`), reviewed via PR into `main` and integrated with a merge commit. Merge phases into `main` in order; independent pieces of the next phase (pure functions with their own tests) may be built in parallel on their own branch, but nothing that depends on unmerged work.
 - **Quality gates:** Keep `ruff check .` and `pytest -q` green before finishing a task.
 - **Commits:** Small English Conventional Commits (`feat:`, `fix:`, `test:`, `refactor:`, `docs:`, `exp:`, `chore:`, `ci:`), one logical change per commit (typically < 300 lines, pairing implementation with tests). Explain *why* in the commit body when non-obvious.
 - **Safe staging & history:** Stage explicit file paths only (`git add <path>`; never `git add -A` or `git add .`). Never rewrite published history—use follow-up `fix:` commits instead.

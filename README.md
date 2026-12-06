@@ -56,18 +56,19 @@ flowchart LR
 ```text
 highway-imitation/
 ├── src/hwil/           # Mã nguồn chính của package
-│   ├── config/         # Đọc, kiểm tra và lưu cấu hình YAML + git commit hash
-│   ├── data/           # Thu thập dữ liệu chuyên gia IDM/MOBIL và quản lý phiên bản dataset
-│   ├── dataset/        # PyTorch Dataset, chia tập theo episode và chuẩn hóa không rò rỉ
-│   ├── transforms/     # Biến đổi tọa độ world <-> ego frame
-│   ├── models/         # Kiến trúc MLP baseline và Causal Transformer
-│   ├── train/          # Vòng lặp huấn luyện, đánh giá open-loop (ADE/FDE), lưu checkpoint
-│   ├── controller/     # Bộ điều khiển bám quỹ đạo pure-pursuit / PID
-│   ├── safety/         # Kiểm tra tính hợp lệ đầu ra, giới hạn vật lý và cơ chế fallback
-│   ├── eval/           # Đánh giá closed-loop ở mật độ chuẩn và mật độ cao
-│   ├── dagger/         # Thu thập tương tác và huấn luyện lặp DAgger
-│   ├── language/       # Sinh câu lệnh, word-level tokenizer và bộ lọc từ chối lệnh sai
-│   └── export/         # Xuất mô hình, lượng tử hóa CPU và hàm suy luận độc lập predict()
+│   ├── seeding.py      # Cố định seed cho Python / NumPy / PyTorch
+│   ├── config.py       # Đọc, kiểm tra và lưu cấu hình YAML + git commit hash
+│   ├── data.py         # Thu thập dữ liệu chuyên gia IDM/MOBIL và quản lý phiên bản dataset
+│   ├── dataset.py      # PyTorch Dataset, chia tập theo episode và chuẩn hóa không rò rỉ
+│   ├── transforms.py   # Biến đổi tọa độ world <-> ego frame
+│   ├── models.py       # Kiến trúc MLP baseline và Causal Transformer
+│   ├── train.py        # Vòng lặp huấn luyện, đánh giá open-loop (ADE/FDE), lưu checkpoint
+│   ├── controller.py   # Bộ điều khiển bám quỹ đạo pure-pursuit / PID
+│   ├── safety.py       # Kiểm tra tính hợp lệ đầu ra, giới hạn vật lý và cơ chế fallback
+│   ├── eval.py         # Đánh giá closed-loop ở mật độ chuẩn và mật độ cao
+│   ├── dagger.py       # Thu thập tương tác và huấn luyện lặp DAgger
+│   ├── language.py     # Sinh câu lệnh, word-level tokenizer và bộ lọc từ chối lệnh sai
+│   └── export.py       # Xuất mô hình, lượng tử hóa CPU và hàm suy luận độc lập predict()
 ├── scripts/            # Các điểm vào dòng lệnh (CLI) cho thu thập dữ liệu, huấn luyện và đánh giá
 ├── configs/            # Cấu hình YAML cho từng thí nghiệm (mọi siêu tham số đều nằm tại đây)
 ├── tests/              # Kiểm thử tự động pytest (biến đổi tọa độ, chống leakage, safety, API...)
@@ -83,12 +84,17 @@ highway-imitation/
 Mọi thí nghiệm trong dự án tuân thủ quy tắc tái lập: dùng `Python 3.12` quản lý qua `uv` (với bản dựng `PyTorch` dành cho CPU), cố định toàn bộ `seed`, đặt mọi siêu tham số trong tệp cấu hình `configs/*.yaml` và lưu kèm bản sao cấu hình cùng mã băm `git commit` vào mỗi lần chạy.
 
 ```bash
-# Thiết lập môi trường phát triển cục bộ (sẽ hoàn thiện cùng cấu hình package ở Phase 1)
+# Thiết lập môi trường phát triển cục bộ (CPU, phiên bản đã khoá trong requirements.txt)
 uv venv --python 3.12
-uv pip install -e ".[dev]"
+uv pip install -r requirements.txt -e ".[dev]"
+export HWIL_DATA_ROOT=$PWD/data   # nơi lưu dữ liệu/checkpoint, nằm ngoài git
+
+# In phiên bản thư viện và API thực tế của highway-env (kết quả: docs/api-notes.md)
+.venv/bin/python scripts/inspect_env.py
 
 # Chạy kiểm tra chất lượng mã nguồn và bộ kiểm thử
 ruff check .
+ruff format --check .
 pytest -q
 ```
 
