@@ -22,7 +22,7 @@ Dùng `from hwil.export import Predictor` rồi khởi tạo `Predictor("release
 
 ## Tái tạo phép đo v1
 
-Các hàng Phase 8A dùng bốn gói từ hai checkpoint seed 0 và bộ đo tại commit `938a68d`. Bản lượng tử hóa dùng qint8 động cho lớp tuyến tính của MLP và lớp tuyến tính ngoài encoder của Transformer. Khi nạp bản qint8, PyTorch cần dùng cùng máy thực thi lượng tử hóa đã lưu trong manifest. Các gói Phase 8A dùng `x86`.
+Các hàng Phase 8A dùng bốn gói từ hai checkpoint seed 0 và bộ đo tại commit `938a68d`. Bản lượng tử hóa dùng qint8 động cho lớp tuyến tính của MLP và lớp tuyến tính ngoài encoder của Transformer. Mỗi gói qint8 yêu cầu backend lượng tử hóa đang hoạt động trong PyTorch khớp với `quantized_engine` trong manifest. Các gói qint8 Phase 8A được xuất trên Linux với `x86`. Bản PyTorch CPU đã kiểm tra trên Windows dùng `onednn`, nên cần dùng gói fp32 hoặc chạy lại `scripts/export_release.py --quantize` với checkpoint fp32 gốc trên Windows.
 
 Chạy các lệnh sau từ commit Phase 8A để tái tạo phép đo đó trong thư mục kết quả riêng.
 

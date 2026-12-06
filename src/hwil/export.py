@@ -217,9 +217,13 @@ def _load_release(directory: Path) -> tuple[nn.Module, Config, Normalizer, Confi
         raise ValueError("Release normalizer provenance does not match the manifest")
     model = build_model(config).eval()
     if manifest["quantization"] == "dynamic-qint8":
-        if torch.backends.quantized.engine != manifest["quantized_engine"]:
+        active_engine = torch.backends.quantized.engine
+        required_engine = manifest["quantized_engine"]
+        if active_engine != required_engine:
             raise ValueError(
-                f"Release requires torch.backends.quantized.engine={manifest['quantized_engine']!r}"
+                f"This qint8 release requires quantization backend {required_engine!r}, "
+                f"but PyTorch is using {active_engine!r}. Use the fp32 release or re-export "
+                "with --quantize from the original fp32 checkpoint on the target backend."
             )
         model = _dynamic_quantize(model)
     elif manifest["quantization"] is not None:

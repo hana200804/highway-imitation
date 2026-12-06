@@ -2,6 +2,8 @@
 
 `Predictor` nạp gói CPU và kiểm tra SHA-256 của các tệp theo manifest, bao gồm `controller.yaml` trong các gói mới. Phiên bản hợp đồng là `hwil-waypoints-v1`. Các gói Phase 4 dùng 5 khung lịch sử, 8 ô xe lân cận mỗi khung và dự đoán 10 điểm cách nhau 0,2 s.
 
+Gói qint8 chỉ nạp được khi backend lượng tử hóa đang hoạt động của PyTorch khớp với `quantized_engine` trong manifest. Các gói Phase 8A xuất trên Linux dùng `x86`, còn bản PyTorch CPU đã kiểm tra trên Windows dùng `onednn`. Với backend khác backend ghi trong manifest, hãy dùng gói fp32 hoặc xuất lại gói qint8 từ checkpoint fp32 gốc trong môi trường đích. [Cách xuất gói](../release/README.md)
+
 ## Đầu vào
 
 `predict(history, instruction=None, now=None, *, return_command=False)` nhận các khung liên tiếp theo thứ tự cũ đến mới. Truyền danh sách khung, mảng NumPy gồm các bản ghi khung hoặc từ điển chứa các mảng đã xếp theo thời gian. Tên trường giống dữ liệu thu thập.

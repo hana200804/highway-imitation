@@ -439,3 +439,13 @@ def test_quantized_predictor_loads_and_runs(packaged, episode, tmp_path):
     assert np.isfinite(result.waypoints).all()
     again = Predictor(release).predict(history, now=history["t"][-1])
     np.testing.assert_array_equal(result.waypoints, again.waypoints)
+
+    manifest_path = release / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    active_engine = torch.backends.quantized.engine
+    required_engine = "onednn" if active_engine == "x86" else "x86"
+    manifest["quantized_engine"] = required_engine
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    expected = f"qint8.*{required_engine!r}.*{active_engine!r}.*fp32.*re-export"
+    with pytest.raises(ValueError, match=expected):
+        Predictor(release)
