@@ -140,6 +140,13 @@ class SafetyLayer:
         """Configured braking command before adjustment for measured speed."""
         return self._fallback
 
+    def fallback_for_speed(self, speed: float | None) -> ControlCommand:
+        """Return fallback braking without requesting reverse motion from a known speed."""
+        if speed is None or not math.isfinite(speed):
+            return self._fallback
+        acceleration = max(self._fallback.acceleration, -max(speed, 0.0) / self.config.dt)
+        return ControlCommand(acceleration, self._fallback.steering)
+
     @property
     def total_checks(self) -> int:
         """Total number of :meth:`check` evaluations recorded since initialization/reset."""
@@ -180,11 +187,7 @@ class SafetyLayer:
             speed = math.nan
         reason = self._rejection_reason(waypoints, obs_timestamp, now, speed)
         self.counts[reason] += 1
-        fallback = self._fallback
-        if reason is not SafetyReason.OK and math.isfinite(speed):
-            # ContinuousAction accepts negative acceleration even when the car is stopped.
-            acceleration = max(fallback.acceleration, -max(speed, 0.0) / self.config.dt)
-            fallback = ControlCommand(acceleration, fallback.steering)
+        fallback = self._fallback if reason is SafetyReason.OK else self.fallback_for_speed(speed)
         return SafetyDecision(reason is SafetyReason.OK, reason, fallback)
 
     def _rejection_reason(
