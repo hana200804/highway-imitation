@@ -173,6 +173,56 @@ def _align_neighbor_slots(
     return padded_neighbors, padded_mask
 
 
+def _transform_history(
+    ego_hist_world: np.ndarray, neighbors: np.ndarray, nbr_mask_win: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Transform a batch of world-frame histories into their final ego frames."""
+    anchor_xy = ego_hist_world[:, -1, 0:2]
+    anchor_heading = ego_hist_world[:, -1, 2]
+    ego_xy_ego = world_to_ego(
+        ego_hist_world[..., 0:2], anchor_xy[:, None, :], anchor_heading[:, None]
+    )
+    ego_h_ego = heading_world_to_ego(ego_hist_world[..., 2], anchor_heading[:, None])
+    ego_vel_ego = vectors_world_to_ego(ego_hist_world[..., 4:6], anchor_heading[:, None])
+    ego_hist_feat = np.concatenate(
+        [
+            ego_xy_ego,
+            np.cos(ego_h_ego)[..., None],
+            np.sin(ego_h_ego)[..., None],
+            ego_vel_ego,
+        ],
+        axis=-1,
+    ).astype(np.float32)
+
+    nbr_hist_world = np.where(nbr_mask_win[..., None], neighbors, 0.0)
+    nbr_xy_ego = world_to_ego(
+        nbr_hist_world[..., 0:2],
+        anchor_xy[:, None, None, :],
+        anchor_heading[:, None, None],
+    )
+    nbr_h_ego = heading_world_to_ego(nbr_hist_world[..., 2], anchor_heading[:, None, None])
+    nbr_vel_ego = vectors_world_to_ego(nbr_hist_world[..., 3:5], anchor_heading[:, None, None])
+    nbr_hist_feat = np.concatenate(
+        [
+            nbr_xy_ego,
+            np.cos(nbr_h_ego)[..., None],
+            np.sin(nbr_h_ego)[..., None],
+            nbr_vel_ego,
+        ],
+        axis=-1,
+    )
+    nbr_hist_feat = np.where(nbr_mask_win[..., None], nbr_hist_feat, 0.0).astype(np.float32)
+    return ego_hist_feat, nbr_hist_feat
+
+
+def build_history(
+    ego: np.ndarray, neighbors: np.ndarray, neighbor_mask: np.ndarray
+) -> dict[str, np.ndarray]:
+    """Build one policy input window from K observed frames, without future targets."""
+    ego_hist, nbr_hist = _transform_history(ego[None], neighbors[None], neighbor_mask[None])
+    return {"ego_hist": ego_hist[0], "nbr_hist": nbr_hist[0], "nbr_mask": neighbor_mask}
+
+
 def build_episode_windows(
     episode: Mapping[str, np.ndarray],
     *,
@@ -197,50 +247,14 @@ def build_episode_windows(
     t_indices, hist_indices, target_indices = verified_window_indices(
         num_frames, history_frames=history_frames, prediction_steps=prediction_steps
     )
-
-    # Anchor pose at current frame t (never touches frames > t).
-    anchor_xy = ego[t_indices, 0:2]  # (W, 2)
-    anchor_heading = ego[t_indices, 2]  # (W,)
-
-    # Ego history inputs: slice strictly from hist_indices (all <= t).
-    ego_hist_world = ego[hist_indices]  # (W, K, 6)
-    ego_xy_ego = world_to_ego(
-        ego_hist_world[..., 0:2], anchor_xy[:, None, :], anchor_heading[:, None]
+    nbr_mask_win = neighbor_mask[hist_indices]
+    ego_hist_feat, nbr_hist_feat = _transform_history(
+        ego[hist_indices], neighbors[hist_indices], nbr_mask_win
     )
-    ego_h_ego = heading_world_to_ego(ego_hist_world[..., 2], anchor_heading[:, None])
-    ego_vel_ego = vectors_world_to_ego(ego_hist_world[..., 4:6], anchor_heading[:, None])
-    ego_hist_feat = np.concatenate(
-        [
-            ego_xy_ego,
-            np.cos(ego_h_ego)[..., None],
-            np.sin(ego_h_ego)[..., None],
-            ego_vel_ego,
-        ],
-        axis=-1,
-    ).astype(np.float32)
-
-    # Neighbor history inputs: slice strictly from hist_indices (all <= t).
-    nbr_mask_win = neighbor_mask[hist_indices]  # (W, K, M)
-    nbr_hist_world = np.where(nbr_mask_win[..., None], neighbors[hist_indices], 0.0)
-    nbr_xy_ego = world_to_ego(
-        nbr_hist_world[..., 0:2],
-        anchor_xy[:, None, None, :],
-        anchor_heading[:, None, None],
-    )
-    nbr_h_ego = heading_world_to_ego(nbr_hist_world[..., 2], anchor_heading[:, None, None])
-    nbr_vel_ego = vectors_world_to_ego(nbr_hist_world[..., 3:5], anchor_heading[:, None, None])
-    nbr_hist_feat = np.concatenate(
-        [
-            nbr_xy_ego,
-            np.cos(nbr_h_ego)[..., None],
-            np.sin(nbr_h_ego)[..., None],
-            nbr_vel_ego,
-        ],
-        axis=-1,
-    )
-    nbr_hist_feat = np.where(nbr_mask_win[..., None], nbr_hist_feat, 0.0).astype(np.float32)
 
     # Future target waypoints: slice strictly from target_indices (t+1 .. t+N).
+    anchor_xy = ego[t_indices, 0:2]
+    anchor_heading = ego[t_indices, 2]
     target_world_xy = ego[target_indices, 0:2]  # (W, N, 2)
     target_ego_xy = world_to_ego(
         target_world_xy, anchor_xy[:, None, :], anchor_heading[:, None]

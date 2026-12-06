@@ -35,6 +35,8 @@ Khi thêm một thí nghiệm mới vào phần **Nhật ký chi tiết** bên d
 | EXP-03 | 2026-12-06 | Chia 70/15/15 theo episode và khớp chuẩn hóa chỉ trên tập train mà không rò rỉ dữ liệu. | `configs/dataset_v1.yaml` (`2c4ea0f`, seed 42) | `v1` | `python scripts/build_splits.py --config configs/dataset_v1.yaml` | Train/val/test: 185/40/39 tập (25.160/5.440/5.304 cửa sổ) trong 0,60 s. | Tách biệt hoàn toàn ở mức episode và cửa sổ; sẵn sàng huấn luyện Phase 4. |
 | EXP-04 | 2026-12-06 | MLP dùng khung hiện tại sẽ dự đoán chính xác hơn mốc vận tốc không đổi. | `configs/model_mlp.yaml` (`b1e8199`, seed 0–2) | `v1` | Ba lệnh trong mục EXP-04 bên dưới. | ADE/FDE kiểm thử là 0,1739 ± 0,0020 / 0,3525 ± 0,0067 m. | Giảm ADE 20,9% và FDE 29,0% so với mốc vận tốc không đổi. |
 | EXP-05 | 2026-12-06 | Transformer nhân quả dùng 5 khung sẽ giảm sai số so với MLP. | `configs/model_transformer.yaml` (`b1e8199`, seed 0–2) | `v1` | Ba lệnh trong mục EXP-05 bên dưới. | ADE/FDE kiểm thử là 0,1332 ± 0,0121 / 0,2801 ± 0,0281 m. | Giảm ADE 23,4% và FDE 20,6% so với MLP, với thời gian huấn luyện trung bình cao hơn. |
+| EXP-06 | 2026-12-06 | Sai số tích lũy khi hai mô hình tự lái trên giao thông normal. | `configs/eval_closed_loop.yaml` (`148590d`) | `v1` | Lệnh trong mục EXP-06. | Va chạm Expert 0,00%, MLP 45,33 ± 23,03%, Transformer 32,33 ± 27,65%. | ADE thấp vẫn đi kèm va chạm closed-loop. |
+| EXP-07 | 2026-12-06 | Mật độ 1,5 làm tăng độ khó closed-loop. | `configs/eval_closed_loop.yaml` (`148590d`, dense) | `v1` | Cùng lệnh EXP-06. | Va chạm Expert 0,00%, MLP 56,67 ± 1,53%, Transformer 68,33 ± 19,50%. | So sánh cả khả năng đi tiếp và tỷ lệ va chạm. |
 
 ## Nhật ký chi tiết
 
@@ -111,3 +113,29 @@ Tạo lại bảng Markdown, CSV và biểu đồ từ sáu thư mục chạy.
 ```sh
 .venv/bin/python scripts/aggregate_open_loop.py
 ```
+
+### EXP-06 — Đánh giá closed-loop ở mật độ thường
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-06 |
+| **Giả thuyết** | MLP và Transformer có thể tích lũy sai số khi tự lái, dù ADE kiểm thử đều dưới 0,18 m. Expert IDM/MOBIL là mốc đối chiếu. |
+| **Config** | `configs/eval_closed_loop.yaml` tại commit sạch `148590d`. Mỗi lượt chạy 100 seed môi trường từ `100000` đến `100099`, mỗi mô hình dùng ba seed huấn luyện `0–2`. Giao thông như v1 với 50 xe nền, mật độ 1,0, giới hạn 30 s và tần số chính sách 5 Hz. |
+| **Phiên bản dữ liệu** | `v1`. Checkpoint `best.pt` và thống kê chuẩn hóa của EXP-04/05, với mã SHA-256 của split và checkpoint lưu trong cấu hình lần chạy. Các seed đánh giá tách biệt với 264 seed thu thập. |
+| **Lệnh chạy** | Với `HWIL_DATA_ROOT` trỏ vào thư mục dữ liệu, chạy `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python scripts/eval_closed_loop.py --config configs/eval_closed_loop.yaml`. |
+| **Kết quả** | 700 episode normal. Expert đạt 0,00% va chạm và 657,75 m. MLP đạt 45,33 ± 23,03% và 493,22 ± 14,82 m. Transformer đạt 32,33 ± 27,65% và 521,89 ± 63,04 m. Tổng 1.400 episode ở cả hai mật độ mất 2365,65 s trên Intel Core i5-11400H với 6 tiến trình, mỗi tiến trình dùng 1 luồng PyTorch. Thời gian tính cả lúc nối lại tiến trình bị dừng và chạy các checkpoint dense còn thiếu. [Bảng đầy đủ](../results/closed_loop_v1.md) |
+| **Kết luận** | Cả hai mô hình gặp va chạm trong vòng lặp dù sai số waypoint nhỏ trên dữ liệu chuyên gia. Các va chạm với xe phía trước và trường hợp trôi gần nửa bề rộng làn có thể xảy ra khi bộ lọc vẫn chấp nhận quỹ đạo. [Ví dụ kèm seed](learning/phase-05.md#ba-tình-huống-thất-bại-có-thể-tái-hiện) |
+
+### EXP-07 — Đánh giá closed-loop ở mật độ cao
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-06 |
+| **Giả thuyết** | Tăng mật độ khiến xe thường gặp các khoảng trống nhỏ hơn, có thể làm tăng va chạm hoặc giảm quãng đường đi được. |
+| **Config** | Cùng commit, checkpoint và seed môi trường như EXP-06. Giữ 50 xe nền và tăng `vehicles_density` từ 1,0 lên 1,5. HighwayEnv 1.12.2 tạo xe nền với tham số khoảng cách bằng `1 / vehicles_density`. |
+| **Phiên bản dữ liệu** | `v1`, dùng nguyên checkpoint và chuẩn hóa của EXP-06. |
+| **Lệnh chạy** | Cùng lệnh với EXP-06. Cấu hình chạy cả hai mật độ trong một lần. |
+| **Kết quả** | 700 episode dense. Expert đạt 0,00% va chạm và 591,96 m. MLP đạt 56,67 ± 1,53% và 211,80 ± 9,54 m, với tỷ lệ từ chối 49,66 ± 6,63%. Transformer đạt 68,33 ± 19,50% và 315,86 ± 80,81 m. Thời gian chung là 2365,65 s. [Bảng đầy đủ](../results/closed_loop_v1.md) |
+| **Kết luận** | So cùng checkpoint, tỷ lệ va chạm của MLP seed 1 đổi từ 51,00% sang 58,00% và Transformer seed 2 từ 13,00% sang 49,00%. Quãng đường đổi từ 493,79 sang 212,24 m với MLP và từ 594,37 sang 403,74 m với Transformer. [Ba lần phát lại định tính](learning/phase-05.md#ba-tình-huống-thất-bại-có-thể-tái-hiện) |
+
+CSV từng episode, cấu hình hiệu lực và thời gian chạy nằm trong `$HWIL_DATA_ROOT/eval/closed_loop_v1_<mốc_UTC>/`. Bảng tổng hợp đo tỷ lệ va chạm trên mỗi episode và độ phân tán qua seed huấn luyện. Nhóm Expert chạy một lượt cho mỗi mật độ. Các chính sách học máy có ba lượt tại mỗi mật độ.
