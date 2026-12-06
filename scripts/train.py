@@ -20,6 +20,7 @@ def main() -> None:
     parser.add_argument(
         "--seed", required=True, type=int, help="Model initialization and loader seed"
     )
+    parser.add_argument("--runs-dir", type=Path, help="Parent directory for new training runs")
     args = parser.parse_args()
 
     data_root = resolve_data_root()
@@ -38,7 +39,9 @@ def main() -> None:
         )
         config["language"]["annotations"] = dataset.language_config
         run_name = f"{model_type}_language_{config['data']['version']}"
-    run_dir = data_root / "runs" / run_name / f"seed{args.seed}"
+    run_dir = (args.runs_dir or data_root / "runs") / run_name / f"seed{args.seed}"
+    if args.runs_dir is not None:
+        run_dir.mkdir(parents=True, exist_ok=False)
 
     started = perf_counter()
     path = train(
