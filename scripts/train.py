@@ -1,0 +1,64 @@
+"""Train a waypoint policy and evaluate its best checkpoint on v1 splits."""
+
+import argparse
+import json
+from pathlib import Path
+from time import perf_counter
+
+import torch
+
+from hwil.config import resolve_data_root
+from hwil.dataset import make_dataloaders
+from hwil.open_loop import score_splits
+from hwil.train import load_checkpoint, load_training_config, train
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", required=True, type=Path, help="Path to model YAML config")
+    parser.add_argument(
+        "--seed", required=True, type=int, help="Model initialization and loader seed"
+    )
+    args = parser.parse_args()
+
+    data_root = resolve_data_root()
+    config = load_training_config(args.config, {"seed": args.seed})
+    model_type = config["model"]["type"]
+    config["dataset"].update(batch_size=config["train"]["batch_size"], loader_seed=args.seed)
+    torch.set_num_threads(config["train"]["num_threads"])
+    loaders = make_dataloaders(config, data_root=data_root)
+    normalizer = loaders["train"].dataset.normalizer
+    run_dir = data_root / "runs" / model_type / f"seed{args.seed}"
+
+    started = perf_counter()
+    path = train(
+        config,
+        loaders["train"],
+        loaders["val"],
+        normalizer,
+        normalization_stats=normalizer.to_dict(),
+        run_dir=run_dir,
+        repo_dir=Path(__file__).resolve().parents[1],
+    )
+    train_seconds = perf_counter() - started
+    model, checkpoint = load_checkpoint(path)
+    metrics = {
+        "model": model_type,
+        "seed": args.seed,
+        "data_version": checkpoint["data_version"],
+        "split_file_sha256": checkpoint["split_file_sha256"],
+        "git": checkpoint["git"],
+        "parameters": sum(p.numel() for p in model.parameters() if p.requires_grad),
+        "best_epoch": checkpoint["best_epoch"],
+        "train_seconds": train_seconds,
+        **score_splits(model, loaders, normalizer),
+    }
+    result = json.dumps(metrics, indent=2, allow_nan=False)
+    pending = run_dir / "final_metrics.json.tmp"
+    pending.write_text(result + "\n", encoding="utf-8")
+    pending.replace(run_dir / "final_metrics.json")
+    print(result)
+
+
+if __name__ == "__main__":
+    main()
