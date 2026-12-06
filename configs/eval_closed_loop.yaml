@@ -1,0 +1,11 @@
+data_config: data_v1.yaml
+controller_config: controller.yaml
+evaluation:
+  seed_start: 100000
+  episodes: 100
+  training_seeds: [0, 1, 2]
+  workers: 6
+  traffic:
+    normal: {}
+    dense:
+      vehicles_density: 1.5  # HighwayEnv spawns traffic with spacing = 1 / density.
