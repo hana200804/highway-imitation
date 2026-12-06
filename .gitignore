@@ -2,13 +2,15 @@
 __pycache__/
 *.py[cod]
 .venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
 .ipynb_checkpoints/
 
-# Data, checkpoints and results live on Google Drive, not in git
-data/
-checkpoints/
-results/
-runs/
+# Large datasets, checkpoints, and run artifacts
+/data/
+/checkpoints/
+/runs/
 *.npz
 *.pt
 *.pth
@@ -17,3 +19,4 @@ runs/
 # OS / editor
 .DS_Store
 .vscode/
+/.inbox/
