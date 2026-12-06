@@ -9,9 +9,16 @@ from highway_env.envs.highway_env import HighwayEnv
 from hwil.config import load_config
 from hwil.language import (
     LANE_OFFSETS,
+    Decision,
+    EgoState,
     Instruction,
+    InstructionValidator,
     LabelThresholds,
     LabelWindow,
+    NeighborState,
+    Reason,
+    Scene,
+    ValidatorConfig,
     WordTokenizer,
     label_instruction,
     sample_paraphrase,
@@ -110,3 +117,77 @@ def test_tokenizer_truncation_and_empty_text():
     ids, mask = tokenizer.encode(" ! ")
     assert not ids.any()
     assert not mask.any()
+
+
+@pytest.fixture
+def validator():
+    tokenizer = WordTokenizer.fit(CONFIG["paraphrases"]["train"], **CONFIG["tokenizer"])
+    return InstructionValidator(tokenizer, ValidatorConfig(**CONFIG["validator"]))
+
+
+@pytest.mark.parametrize("instruction", list(Instruction))
+def test_validator_accepts_train_and_held_out_wordings(validator, instruction):
+    ego = EgoState(lane_index=1, speed_mps=20.0)
+    scene = Scene(
+        lane_count=3,
+        speed_limit_mps=30.0,
+        neighbors=(NeighborState(0, 10.1), NeighborState(1, 0.0), NeighborState(2, -10.1)),
+    )
+    for pool in CONFIG["paraphrases"].values():
+        for phrase in pool[instruction]:
+            assert validator.check(phrase.upper() + "!", ego, scene) == Decision(
+                True, Reason.OK, instruction, 1.0
+            )
+    assert not validator.rejection_counts
+
+
+@pytest.mark.parametrize(
+    ("text", "ego", "scene", "reason", "parsed"),
+    [
+        (" ! ", EgoState(1, 20), Scene(3, 30), Reason.EMPTY, None),
+        ("Fly immediately", EgoState(1, 20), Scene(3, 30), Reason.OUT_OF_VOCAB, None),
+        (
+            "Speed up " + "unknown " * 13,
+            EgoState(1, 20),
+            Scene(3, 30),
+            Reason.OUT_OF_VOCAB,
+            None,
+        ),
+        (
+            "Shift left, speed up",
+            EgoState(1, 20),
+            Scene(3, 30),
+            Reason.LOW_CONFIDENCE,
+            None,
+        ),
+        ("Don't shift left", EgoState(1, 20), Scene(3, 30), Reason.OUT_OF_VOCAB, None),
+        ("Lane", EgoState(1, 20), Scene(3, 30), Reason.LOW_CONFIDENCE, None),
+        ("Shift left", EgoState(0, 20), Scene(3, 30), Reason.NO_SUCH_LANE, Instruction.LANE_LEFT),
+        ("Shift right", EgoState(2, 20), Scene(3, 30), Reason.NO_SUCH_LANE, Instruction.LANE_RIGHT),
+        (
+            "Shift left",
+            EgoState(1, 20),
+            Scene(3, 30, (NeighborState(0, -10),)),
+            Reason.TARGET_LANE_OCCUPIED,
+            Instruction.LANE_LEFT,
+        ),
+        (
+            "Shift right",
+            EgoState(1, 20),
+            Scene(3, 30, (NeighborState(2, 7),)),
+            Reason.TARGET_LANE_OCCUPIED,
+            Instruction.LANE_RIGHT,
+        ),
+        ("Speed up", EgoState(1, 30), Scene(3, 30), Reason.AT_SPEED_LIMIT, Instruction.SPEED_UP),
+        ("Slow down", EgoState(1, 6), Scene(3, 30), Reason.BELOW_MIN_SPEED, Instruction.SLOW_DOWN),
+    ],
+)
+def test_validator_rejects_and_logs_reason(validator, caplog, text, ego, scene, reason, parsed):
+    confidence = 0.0 if parsed is None else 1.0
+    for _ in range(2):
+        assert validator.check(text, ego, scene) == Decision(False, reason, parsed, confidence)
+    assert validator.rejection_counts == {reason: 2}
+    assert [record.getMessage() for record in caplog.records] == [
+        f"Instruction rejected: {reason}",
+        f"Instruction rejected: {reason}",
+    ]

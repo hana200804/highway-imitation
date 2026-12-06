@@ -1,7 +1,9 @@
 """Expert instruction labels and word-level preprocessing for simulated driving."""
 
 import json
+import logging
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -21,6 +23,7 @@ class Instruction(StrEnum):
 
 LANE_OFFSETS = {Instruction.LANE_LEFT: -1, Instruction.LANE_RIGHT: 1}
 _WORD = re.compile(r"[^\W_]+")
+_LOGGER = logging.getLogger(__name__)
 
 
 def _words(text: str) -> list[str]:
@@ -107,6 +110,9 @@ class WordTokenizer:
     def vocab_size(self) -> int:
         return len(self._tokens)
 
+    def is_known(self, word: str) -> bool:
+        return word in self._vocab
+
     @classmethod
     def fit(
         cls, train_paraphrases: Mapping[Instruction, Sequence[str]], max_length: int
@@ -146,3 +152,127 @@ class WordTokenizer:
         if payload["version"] != cls.VERSION:
             raise ValueError(f"Unsupported tokenizer version: {payload['version']!r}")
         return cls(payload["vocab"], payload["max_length"])
+
+
+class Reason(StrEnum):
+    OK = "OK"
+    EMPTY = "EMPTY"
+    OUT_OF_VOCAB = "OUT_OF_VOCAB"
+    LOW_CONFIDENCE = "LOW_CONFIDENCE"
+    NO_SUCH_LANE = "NO_SUCH_LANE"
+    TARGET_LANE_OCCUPIED = "TARGET_LANE_OCCUPIED"
+    AT_SPEED_LIMIT = "AT_SPEED_LIMIT"
+    BELOW_MIN_SPEED = "BELOW_MIN_SPEED"
+
+
+@dataclass(frozen=True)
+class Decision:
+    accepted: bool
+    reason: Reason
+    parsed_instruction: Instruction | None
+    confidence: float
+
+
+@dataclass(frozen=True)
+class EgoState:
+    lane_index: int
+    speed_mps: float
+
+
+@dataclass(frozen=True)
+class NeighborState:
+    lane_index: int
+    longitudinal_offset_m: float  # Relative to ego along the road, positive ahead.
+
+
+@dataclass(frozen=True)
+class Scene:
+    lane_count: int
+    speed_limit_mps: float
+    neighbors: Sequence[NeighborState] = ()
+
+
+@dataclass(frozen=True)
+class ValidatorConfig:
+    max_unk_fraction: float = 0.25
+    target_lane_gap_m: float = 10.0
+    min_speed_mps: float = 5.0
+    min_speed_margin_mps: float = 1.0
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.max_unk_fraction < 1:
+            raise ValueError("max_unk_fraction must be in [0, 1)")
+        limits = (self.target_lane_gap_m, self.min_speed_mps, self.min_speed_margin_mps)
+        if not all(np.isfinite(value) and value >= 0 for value in limits):
+            raise ValueError("Lane gap, minimum speed, and speed margin must be non-negative")
+
+
+_LANE_COMMAND = (
+    r"(?:change|move|shift|switch) (?:one lane (?:to the )?{direction}|"
+    r"(?:to |into )?(?:the )?{direction}(?: lane)?)"
+)
+_INSTRUCTION_PATTERNS = {
+    Instruction.KEEP_LANE: re.compile(
+        r"(?:keep|stay in|remain in|hold) (?:(?:your|the|this) )?(?:current )?lane"
+    ),
+    Instruction.LANE_LEFT: re.compile(_LANE_COMMAND.format(direction="left")),
+    Instruction.LANE_RIGHT: re.compile(_LANE_COMMAND.format(direction="right")),
+    Instruction.SPEED_UP: re.compile(
+        r"speed up|accelerate|(?:increase|raise) (?:your |the )?speed"
+    ),
+    Instruction.SLOW_DOWN: re.compile(
+        r"slow down|decelerate|(?:reduce|lower) (?:your |the )?speed"
+    ),
+}
+
+
+class InstructionValidator:
+    """Parse one complete command and check it against the current road scene."""
+
+    def __init__(
+        self, tokenizer: WordTokenizer, config: ValidatorConfig = ValidatorConfig()
+    ) -> None:
+        self.tokenizer = tokenizer
+        self.config = config
+        self.rejection_counts: Counter[Reason] = Counter()
+
+    def _reject(
+        self, reason: Reason, instruction: Instruction | None = None, confidence: float = 0.0
+    ) -> Decision:
+        self.rejection_counts[reason] += 1
+        _LOGGER.warning("Instruction rejected: %s", reason)
+        return Decision(False, reason, instruction, confidence)
+
+    def check(self, instruction_text: str, ego_state: EgoState, scene: Scene) -> Decision:
+        words = _words(instruction_text)
+        if not words:
+            return self._reject(Reason.EMPTY)
+        unk_fraction = sum(not self.tokenizer.is_known(word) for word in words) / len(words)
+        if unk_fraction > self.config.max_unk_fraction:
+            return self._reject(Reason.OUT_OF_VOCAB)
+
+        command = " ".join(words)
+        matches = [
+            label for label, rule in _INSTRUCTION_PATTERNS.items() if rule.fullmatch(command)
+        ]
+        if len(matches) != 1:
+            return self._reject(Reason.LOW_CONFIDENCE)
+        instruction = matches[0]
+        confidence = 1.0 - unk_fraction
+
+        if instruction in LANE_OFFSETS:
+            target_lane = ego_state.lane_index + LANE_OFFSETS[instruction]
+            if not 0 <= target_lane < scene.lane_count:
+                return self._reject(Reason.NO_SUCH_LANE, instruction, confidence)
+            if any(
+                neighbor.lane_index == target_lane
+                and abs(neighbor.longitudinal_offset_m) <= self.config.target_lane_gap_m
+                for neighbor in scene.neighbors
+            ):
+                return self._reject(Reason.TARGET_LANE_OCCUPIED, instruction, confidence)
+        if instruction == Instruction.SPEED_UP and ego_state.speed_mps >= scene.speed_limit_mps:
+            return self._reject(Reason.AT_SPEED_LIMIT, instruction, confidence)
+        min_with_margin = self.config.min_speed_mps + self.config.min_speed_margin_mps
+        if instruction == Instruction.SLOW_DOWN and ego_state.speed_mps <= min_with_margin:
+            return self._reject(Reason.BELOW_MIN_SPEED, instruction, confidence)
+        return Decision(True, Reason.OK, instruction, confidence)

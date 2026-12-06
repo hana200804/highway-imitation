@@ -5,6 +5,11 @@ labelling:
   slow_down_mps: 1.0
 tokenizer:
   max_length: 12
+validator:
+  max_unk_fraction: 0.25
+  target_lane_gap_m: 10.0
+  min_speed_mps: 5.0
+  min_speed_margin_mps: 1.0
 paraphrases:
   train:
     KEEP_LANE:
