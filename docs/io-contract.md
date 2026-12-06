@@ -6,7 +6,7 @@ Gói qint8 chỉ nạp được khi backend lượng tử hóa đang hoạt đ�
 
 ## Đầu vào
 
-`predict(history, instruction=None, now=None, *, return_command=False)` nhận các khung liên tiếp theo thứ tự cũ đến mới. Truyền danh sách khung, mảng NumPy gồm các bản ghi khung hoặc từ điển chứa các mảng đã xếp theo thời gian. Tên trường giống dữ liệu thu thập.
+`predict(history, instruction=None, now=None, *, return_command=False, ego_lane_index=None, scene=None)` nhận các khung liên tiếp theo thứ tự cũ đến mới. Truyền danh sách khung, mảng NumPy gồm các bản ghi khung hoặc từ điển chứa các mảng đã xếp theo thời gian. Tên trường giống dữ liệu thu thập.
 
 | Trường | Một khung | Các trường và đơn vị |
 |---|---|---|
@@ -16,6 +16,22 @@ Gói qint8 chỉ nạp được khi backend lượng tử hóa đang hoạt đ�
 | `neighbor_mask` | Mảng `bool (8,)` | `True` đánh dấu ô có xe thật. Dùng hàng số 0 cho ô đệm. |
 
 Vị trí, hướng và vận tốc ở hệ tọa độ đường mô phỏng. Trục `+x` theo chiều đường, `+y` hướng về các làn bên phải. `heading` đo từ `+x` về `+y`. Bộ suy luận dùng cùng phép biến đổi và thống kê chuẩn hóa với Dataset khi huấn luyện. Lịch sử được quy chiếu về tâm và hướng của xe chủ ở khung cuối. Hai mô hình Phase 4 bỏ qua tham số `instruction`.
+
+Gói Transformer ngôn ngữ nhận `instruction` tiếng Anh, `ego_lane_index` và `Scene` của khung cuối. `Scene` chứa số làn, giới hạn tốc độ và khoảng cách dọc tương đối của các xe theo từng làn. `Predictor` lấy tốc độ xe chủ từ lịch sử đã kiểm tra. Lệnh hợp lệ được mã hóa bằng tokenizer đóng gói rồi đưa vào mô hình. Lệnh thiếu ngữ cảnh trả `INVALID_SCENE`. Lệnh bị từ chối trả mã từ `InstructionValidator` và lệnh phanh dự phòng, bỏ qua lượt chạy mô hình. Với `instruction=None`, mô hình dùng prefix rỗng. Chuỗi rỗng được kiểm tra như một lệnh và trả `EMPTY` khi có đủ ngữ cảnh. [Các mã từ chối chỉ dẫn](language.md#kiểm-tra-chỉ-dẫn-tại-thời-điểm-chạy)
+
+```python
+from hwil.language_eval import instruction_scene
+
+ego, scene = instruction_scene(env.unwrapped)
+result = predictor.predict(
+    history,
+    instruction="Keep your lane",
+    now=history["t"][-1],
+    ego_lane_index=ego.lane_index,
+    scene=scene,
+    return_command=True,
+)
+```
 
 `now` và `t` phải dùng cùng miền thời gian. Mặc định API đọc thời gian hệ thống theo giây Unix. Khi phát lại dữ liệu hoặc chạy bằng đồng hồ mô phỏng, hãy truyền `now` từ đồng hồ đó.
 

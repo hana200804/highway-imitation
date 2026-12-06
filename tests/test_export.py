@@ -23,6 +23,7 @@ from hwil.export import (
     Predictor,
     export_release,
 )
+from hwil.language import NeighborState, Scene, WordTokenizer
 from hwil.models import MLPPolicy, build_model
 from hwil.train import load_checkpoint, load_training_config
 from hwil.transforms import ego_to_world, vectors_ego_to_world
@@ -93,6 +94,102 @@ def packaged(request, episode, tmp_path_factory):
 
 def recorded_history(episode):
     return {key: episode[key][2:7].copy() for key in _FIELDS}
+
+
+@pytest.fixture(scope="module")
+def language_release(packaged, tmp_path_factory):
+    checkpoint, _, _ = packaged
+    _, payload = load_checkpoint(checkpoint)
+    config = load_config(_CONFIGS / "language.yaml")
+    tokenizer = WordTokenizer.fit(config["paraphrases"]["train"], **config["tokenizer"])
+    model_config = payload["model_config"]
+    model_config["model"].update(
+        language=True,
+        instruction_vocab_size=tokenizer.vocab_size,
+        instruction_max_length=tokenizer.max_length,
+    )
+    with torch.random.fork_rng():
+        torch.manual_seed(1)
+        model = build_model(model_config)
+    model.load_state_dict(payload["model_state_dict"], strict=False)
+    root = tmp_path_factory.mktemp("language_release")
+    checkpoint_path = root / "best.pt"
+    torch.save(
+        {**payload, "model_state_dict": model.state_dict(), "tokenizer": tokenizer.to_dict()},
+        checkpoint_path,
+    )
+    return export_release(checkpoint_path, root / "packaged").parent
+
+
+@pytest.mark.parametrize("packaged", ["transformer"], indirect=True)
+def test_language_release_predicts_with_a_validated_prefix(language_release, episode):
+    predictor = Predictor(language_release)
+    assert predictor.manifest["has_tokenizer"]
+    assert predictor.manifest["torchscript"] == "unavailable"
+    history = recorded_history(episode)
+    timestamp = history["t"][-1]
+    batch, _, _ = predictor.prepare_batch(history, timestamp)
+    assert not batch["instr_mask"].any()
+    assert predictor.predict(history, now=timestamp).accepted
+
+    def check_tokens(model, inputs):
+        batch = inputs[0]
+        tokens, mask = predictor.tokenizer.encode("Keep your lane")
+        np.testing.assert_array_equal(batch["instr_tokens"][0], tokens)
+        np.testing.assert_array_equal(batch["instr_mask"][0], mask)
+
+    with predictor.model.register_forward_pre_hook(check_tokens):
+        result = predictor.predict(
+            history,
+            instruction="Keep your lane",
+            now=timestamp,
+            ego_lane_index=1,
+            scene=Scene(4, 30.0),
+            return_command=True,
+        )
+    assert result.accepted and result.reason is PredictionReason.OK
+    assert result.waypoints.shape == (10, 2)
+    assert np.isfinite(result.waypoints).all()
+    assert result.command is not None
+
+
+@pytest.mark.parametrize("packaged", ["transformer"], indirect=True)
+@pytest.mark.parametrize(
+    ("instruction", "lane", "scene", "reason"),
+    [
+        ("Keep your lane", None, None, PredictionReason.INVALID_SCENE),
+        ("Teleport now", 1, Scene(4, 30.0), PredictionReason.OUT_OF_VOCAB),
+        ("Shift left", 0, Scene(4, 30.0), PredictionReason.NO_SUCH_LANE),
+        (
+            "Shift left",
+            1,
+            Scene(4, 30.0, (NeighborState(0, -5.0),)),
+            PredictionReason.TARGET_LANE_OCCUPIED,
+        ),
+        ("", 1, Scene(4, 30.0), PredictionReason.EMPTY),
+    ],
+)
+def test_language_release_rejects_commands_before_forward(
+    language_release, episode, monkeypatch, instruction, lane, scene, reason
+):
+    predictor = Predictor(language_release)
+    history = recorded_history(episode)
+
+    def unexpected_forward(*args):
+        pytest.fail("A rejected instruction must skip inference")
+
+    monkeypatch.setattr(predictor.model, "forward", unexpected_forward)
+    result = predictor.predict(
+        history,
+        instruction,
+        history["t"][-1],
+        ego_lane_index=lane,
+        scene=scene,
+        return_command=True,
+    )
+    assert not result.accepted and result.reason is reason
+    assert result.waypoints is None
+    assert result.fallback_command == result.command == ControlCommand(-2.0, 0.0)
 
 
 def test_predict_matches_offline_recorded_window_and_uses_last_frame(packaged, episode):

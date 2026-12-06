@@ -32,6 +32,8 @@ from hwil.dataset import (
     build_window,
     compute_file_sha256,
 )
+from hwil.language import EgoState, InstructionValidator, Scene, ValidatorConfig, WordTokenizer
+from hwil.language import Reason as InstructionReason
 from hwil.models import build_model
 from hwil.safety import SafetyConfig, SafetyLayer, SafetyReason
 from hwil.train import load_checkpoint
@@ -178,7 +180,12 @@ def export_release(
         )
         normalizer.save(staging / "normalizer.json")
         has_tokenizer = _write_tokenizer(checkpoint_path, payload, staging / "tokenizer.json")
-        torchscript = _trace_policy(model, config, staging / _SCRIPT_FILE)
+        # A trace would freeze the language model's data-dependent prefix length.
+        torchscript = (
+            "unavailable"
+            if config["model"].get("language")
+            else _trace_policy(model, config, staging / _SCRIPT_FILE)
+        )
         hashes = {path.name: compute_file_sha256(path) for path in sorted(staging.iterdir())}
         manifest = {
             "io_contract_version": CONTRACT_VERSION,
@@ -275,10 +282,18 @@ class PredictionReason(StrEnum):
     INFEASIBLE_LATERAL_JUMP = SafetyReason.INFEASIBLE_LATERAL_JUMP
     BACKWARDS = SafetyReason.BACKWARDS
     STALE_OBSERVATION = SafetyReason.STALE_OBSERVATION
+    EMPTY = InstructionReason.EMPTY
+    OUT_OF_VOCAB = InstructionReason.OUT_OF_VOCAB
+    LOW_CONFIDENCE = InstructionReason.LOW_CONFIDENCE
+    INVALID_SCENE = InstructionReason.INVALID_SCENE
+    NO_SUCH_LANE = InstructionReason.NO_SUCH_LANE
+    TARGET_LANE_OCCUPIED = InstructionReason.TARGET_LANE_OCCUPIED
+    AT_SPEED_LIMIT = InstructionReason.AT_SPEED_LIMIT
+    BELOW_MIN_SPEED = InstructionReason.BELOW_MIN_SPEED
 
 
 class PredictionInputError(ValueError):
-    """An invalid history supplied to the inference preprocessing API."""
+    """An invalid history or instruction supplied to inference."""
 
     def __init__(
         self,
@@ -320,9 +335,23 @@ class Predictor:
         max_age_s: float | None = None,
         dt_tolerance_s: float | None = None,
     ) -> None:
-        self.model, self.config, self.normalizer, self.manifest, control = _load_release(
-            Path(release_dir)
-        )
+        directory = Path(release_dir)
+        self.model, self.config, self.normalizer, self.manifest, control = _load_release(directory)
+        self.tokenizer: WordTokenizer | None = None
+        self._instruction_validator: InstructionValidator | None = None
+        model_settings = self.config["model"]
+        if model_settings.get("language"):
+            if not self.manifest["has_tokenizer"]:
+                raise ValueError("A language release must include a tokenizer")
+            self.tokenizer = WordTokenizer.load(directory / "tokenizer.json")
+            if (self.tokenizer.vocab_size, self.tokenizer.max_length) != (
+                model_settings["instruction_vocab_size"],
+                model_settings["instruction_max_length"],
+            ):
+                raise ValueError("Release tokenizer does not match the model dimensions")
+            annotations = self.config.get("language", {}).get("annotations", {})
+            validator_config = ValidatorConfig(**annotations.get("validator", {}))
+            self._instruction_validator = InstructionValidator(self.tokenizer, validator_config)
         sequence = self.config["sequence"]
         self.history_frames = int(sequence["history_frames"])
         self.prediction_steps = int(sequence["prediction_steps"])
@@ -408,7 +437,14 @@ class Predictor:
         """Validate and preprocess a batch of one, or raise PredictionInputError."""
         now = time() if now is None else now
         batch, timestamp, age, _ = self._prepare_batch(history, now)
+        self._encode_instruction(batch, None)
         return batch, timestamp, age
+
+    def _encode_instruction(self, batch: dict[str, torch.Tensor], instruction: str | None) -> None:
+        if self.tokenizer is not None:
+            tokens, mask = self.tokenizer.encode(instruction or "")
+            batch["instr_tokens"] = torch.from_numpy(tokens).unsqueeze(0)
+            batch["instr_mask"] = torch.from_numpy(mask).unsqueeze(0)
 
     def _prepare_batch(
         self, history: History, now: float
@@ -491,8 +527,10 @@ class Predictor:
         now: float | None = None,
         *,
         return_command: bool = False,
+        ego_lane_index: int | None = None,
+        scene: Scene | None = None,
     ) -> Prediction:
-        """Validate ego-frame waypoints and optionally compute a simulator command."""
+        """Validate an optional language command and return feasible ego-frame waypoints."""
         started = perf_counter_ns()
         now = time() if now is None else now
         waypoints = None
@@ -501,11 +539,44 @@ class Predictor:
         detail = None
         try:
             batch, timestamp, age, speed = self._prepare_batch(history, now)
+            if self._instruction_validator is not None and instruction is not None:
+                if not isinstance(instruction, str):
+                    raise PredictionInputError(
+                        PredictionReason.BAD_DTYPE,
+                        "instruction must be a string",
+                        timestamp,
+                        age,
+                        ego_speed=speed,
+                    )
+                if (
+                    not isinstance(scene, Scene)
+                    or not isinstance(ego_lane_index, (int, np.integer))
+                    or isinstance(ego_lane_index, bool)
+                ):
+                    raise PredictionInputError(
+                        PredictionReason.INVALID_SCENE,
+                        "A language instruction requires ego_lane_index and a Scene",
+                        timestamp,
+                        age,
+                        ego_speed=speed,
+                    )
+                instruction_decision = self._instruction_validator.check(
+                    instruction, EgoState(ego_lane_index, speed), scene
+                )
+                if not instruction_decision.accepted:
+                    raise PredictionInputError(
+                        PredictionReason(instruction_decision.reason),
+                        "InstructionValidator rejected the instruction",
+                        timestamp,
+                        age,
+                        ego_speed=speed,
+                    )
         except PredictionInputError as exc:
             timestamp, age = exc.timestamp, exc.observation_age_s
             reason, detail = exc.reason, str(exc)
             fallback = self.safety.fallback_for_speed(exc.ego_speed)
         else:
+            self._encode_instruction(batch, instruction)
             normalized = self.model(batch)
             if normalized.shape == (1, self.prediction_steps, 2):
                 waypoints = self.normalizer.denormalize_target(normalized[0]).numpy()
