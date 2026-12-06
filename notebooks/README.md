@@ -1,12 +1,12 @@
 # Demo Google Colab trên CPU
 
-[![Mở trong Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hana200804/highway-imitation/blob/main/notebooks/demo_colab.ipynb)
+[![Mở trong Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hana200804/highway-imitation/blob/v1.0/notebooks/demo_colab.ipynb)
 
 Chọn phần cứng **CPU** rồi chạy các ô từ trên xuống. Notebook tải mã nguồn theo `TAG` và tạo môi trường Python 3.12 riêng. Có thể giữ runtime mặc định của Colab. [Phiên bản runtime Colab](https://research.google.com/colaboratory/runtime-version-faq.html)
 
-- Đặt `TAG = "v1.0"` sau khi gói `release.tar.gz` được đính kèm vào bản phát hành. Mặc định `TAG = "main"`. Nếu gói chưa có và GitHub trả 404, notebook tự chuyển sang huấn luyện nhanh. Đặt `USE_RELEASE = False` để chạy thẳng đường huấn luyện.
+- Notebook mặc định dùng `TAG = "v1.0"` cùng gói `release.tar.gz` của bản phát hành. Đặt `TAG = "main"` để chạy thử từ nhánh phát triển. Nếu GitHub trả 404 khi tải gói, notebook chuyển sang huấn luyện nhanh. Đặt `USE_RELEASE = False` để chạy thẳng đường huấn luyện.
 - Đường huấn luyện thu 12 episode IDM/MOBIL, chia train/val/test theo episode và huấn luyện MLP tối đa tám epoch. Mỗi lượt dùng một thư mục dữ liệu trống. Notebook tạo thư mục tạm khi `HWIL_DATA_ROOT` chưa được đặt.
-- Demo hiển thị waypoint dự đoán và waypoint chuyên gia trong hệ tọa độ xe chủ, quyết định SafetyLayer và lệnh phanh cho dữ liệu quá cũ. Sau đó notebook chạy một episode closed-loop riêng và in số lượt dự phòng, số lượt từ chối theo từng mã lý do, va chạm, quãng đường, tốc độ và jerk. Nếu gói có tokenizer và Phase 7 đã được tích hợp, demo còn kiểm tra lệnh bằng `InstructionValidator`.
+- Demo hiển thị waypoint dự đoán và waypoint chuyên gia trong hệ tọa độ xe chủ, quyết định SafetyLayer và lệnh phanh cho dữ liệu quá cũ. Sau đó notebook chạy một episode closed-loop riêng và in số lượt dự phòng, số lượt từ chối theo từng mã lý do, va chạm, quãng đường, tốc độ và jerk. Với gói ngôn ngữ, demo còn kiểm tra lệnh bằng `InstructionValidator`.
 
 ## Chạy lại cục bộ
 

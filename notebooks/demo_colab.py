@@ -2,7 +2,6 @@
 
 import argparse
 from collections.abc import Iterator
-from importlib.util import find_spec
 from pathlib import Path
 from pprint import pprint
 
@@ -21,6 +20,7 @@ from hwil.dataset import (
 )
 from hwil.eval import evaluate_episode
 from hwil.export import Prediction, Predictor
+from hwil.language import EgoState, InstructionValidator, Scene, ValidatorConfig, WordTokenizer
 from hwil.split import load_split
 
 _REPO = Path(__file__).resolve().parents[1]
@@ -103,10 +103,9 @@ def show_replay(predictor: Predictor, replay: Replay, plot_path: Path) -> None:
 
 
 def show_instructions(release_dir: Path | None) -> None:
-    if release_dir is None or find_spec("hwil.language") is None:
-        print("Instruction validation skipped. It requires a language release and Phase 7.")
+    if release_dir is None:
+        print("Instruction validation skipped. It requires a language release.")
         return
-    from hwil.language import EgoState, InstructionValidator, Scene, ValidatorConfig, WordTokenizer
 
     config = load_config(_REPO / "configs" / "language.yaml")
     tokenizer = WordTokenizer.load(release_dir / "tokenizer.json")

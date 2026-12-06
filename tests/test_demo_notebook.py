@@ -1,7 +1,6 @@
 import ast
 import json
 from importlib import import_module
-from importlib.util import find_spec
 from pathlib import Path
 
 _NOTEBOOKS = Path(__file__).resolve().parents[1] / "notebooks"
@@ -27,8 +26,6 @@ def test_demo_notebook_has_clean_outputs_and_available_hwil_imports():
             elif isinstance(statement, ast.ImportFrom):
                 module = statement.module or ""
                 if module != "hwil" and not module.startswith("hwil."):
-                    continue
-                if module == "hwil.language" and find_spec(module) is None:
                     continue
                 loaded = import_module(module)
                 for name in statement.names:
