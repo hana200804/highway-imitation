@@ -128,6 +128,8 @@ def train(
     }
     if "split_file_sha256" in normalization_stats:
         checkpoint["split_file_sha256"] = normalization_stats["split_file_sha256"]
+    if "versions" in config["data"]:
+        checkpoint["data_versions"] = list(config["data"]["versions"])
     dataset = train_loader.dataset
     if config["model"].get("language"):
         if not isinstance(dataset, LanguageWindowDataset):

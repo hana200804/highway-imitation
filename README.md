@@ -42,12 +42,12 @@ flowchart LR
 
 | Giai đoạn | Nhánh dự kiến | Nội dung chính | Trạng thái |
 |---|---|---|---|
-| 1. Thiết lập nền tảng | `feat/01-setup` | Tổ chức package `src/hwil/`, khóa phiên bản thư viện (`uv`, CPU PyTorch), hệ thống YAML config, tiện ích seed, CI (`ruff` + `pytest`), khảo sát API thực tế của `highway-env`/`gymnasium` và tài liệu tiếng Việt | 🟡 đang làm |
-| 2. Dữ liệu chuyên gia | `feat/02-data` | Thu thập quỹ đạo chuyên gia `IDM`/`MOBIL`, lưu theo từng `episode` kèm `seed` và cấu hình môi trường; đóng gói dataset `v1` kèm thống kê, loại bỏ và ghi nhận lý do các `episode` chuyên gia gặp va chạm | ⬜ |
-| 3. Dataset & Biến đổi tọa độ | `feat/03-dataset` | Cửa sổ mẫu $K=5$ quá khứ $\rightarrow N=10$ tương lai, biến đổi `ego frame` có kiểm thử khứ hồi (*round-trip*), chia `train/val/test` 70/15/15 theo `episode` chống rò rỉ dữ liệu, chuẩn hóa chỉ khớp trên tập `train` | ⬜ |
-| 4. Mô hình Open-loop | `feat/04-models` | Đối sánh baseline `MLP` (1 frame) và `Causal Transformer` ($K=5$ frames) với hàm mất mát L1; đo `ADE`/`FDE`, dừng sớm, lưu checkpoint kèm config + thống kê chuẩn hóa + phiên bản dữ liệu trên 3 `seed` (`mean ± std`) | ⬜ |
-| 5. Điều khiển & Closed-loop | `feat/05-closed-loop` | Bộ điều khiển `pure-pursuit`/`PID`, tầng an toàn từ chối đầu ra `NaN`/phi vật lý/trễ kèm phanh nhẹ `fallback`; đánh giá `Expert` vs `MLP` vs `Transformer` trên 100 `seed` độc lập ở mật độ thường và mật độ cao | ⬜ |
-| 6. Học tương tác DAgger | `feat/06-dagger` | Vòng lặp `DAgger` (3–5 vòng) với hệ số $\beta$ giảm dần, quản lý phiên bản dữ liệu `v1-dagger1...`, biểu đồ cải thiện theo từng vòng so với `Behavior Cloning` dưới lệch phân phối | ⬜ |
+| 1. Thiết lập nền tảng | `feat/01-setup` | Tổ chức package `src/hwil/`, khóa phiên bản thư viện (`uv`, CPU PyTorch), hệ thống YAML config, tiện ích seed, CI (`ruff` + `pytest`), khảo sát API thực tế của `highway-env`/`gymnasium` và tài liệu tiếng Việt | 🟢 hoàn thành |
+| 2. Dữ liệu chuyên gia | `feat/02-data` | Thu thập quỹ đạo chuyên gia `IDM`/`MOBIL`, lưu theo từng `episode` kèm `seed` và cấu hình môi trường; đóng gói dataset `v1` kèm thống kê, loại bỏ và ghi nhận lý do các `episode` chuyên gia gặp va chạm | 🟢 hoàn thành |
+| 3. Dataset & Biến đổi tọa độ | `feat/03-dataset` | Cửa sổ mẫu $K=5$ quá khứ $\rightarrow N=10$ tương lai, biến đổi `ego frame` có kiểm thử khứ hồi (*round-trip*), chia `train/val/test` 70/15/15 theo `episode` chống rò rỉ dữ liệu, chuẩn hóa chỉ khớp trên tập `train` | 🟢 hoàn thành |
+| 4. Mô hình Open-loop | `feat/04-models` | Đối sánh baseline `MLP` (1 frame) và `Causal Transformer` ($K=5$ frames) với hàm mất mát L1; đo `ADE`/`FDE`, dừng sớm, lưu checkpoint kèm config + thống kê chuẩn hóa + phiên bản dữ liệu trên 3 `seed` (`mean ± std`) | 🟢 hoàn thành |
+| 5. Điều khiển & Closed-loop | `feat/05-closed-loop` | Bộ điều khiển `pure-pursuit`/`PID`, tầng an toàn từ chối đầu ra `NaN`/phi vật lý/trễ kèm phanh nhẹ `fallback`; đánh giá `Expert` vs `MLP` vs `Transformer` trên 100 `seed` độc lập ở mật độ thường và mật độ cao | 🟢 hoàn thành |
+| 6. Học tương tác DAgger | `feat/06-dagger` | Ba vòng `DAgger` với hệ số $\beta$ giảm dần, quản lý phiên bản `v1-dagger1` đến `v1-dagger3`, so sánh closed-loop theo từng vòng với `Behavior Cloning` ở hai mật độ | 🟢 hoàn thành |
 | 7. Điều kiện hóa ngôn ngữ | `feat/07-language` | Tự động gán nhãn 5 lệnh (`KEEP_LANE`, `LANE_LEFT`, `LANE_RIGHT`, `SPEED_UP`, `SLOW_DOWN`) với các cách diễn đạt tiếng Anh; `tokenizer` mức từ đưa vào `Transformer`; từ chối lệnh bất khả thi/OOV và khảo sát cắt bỏ (*ablation*) | ⬜ |
 | 8. Đóng gói & Phát hành | `feat/08-release` | Phân tích tình huống thất bại (GIF), đo độ trễ CPU (batch 1, `p50`/`p95`, `observation age`), lượng tử hóa động tùy chọn, giao diện `predict()` độc lập trong `release/`, notebook demo Colab và tổng kết dự án | ⬜ |
 
@@ -108,9 +108,27 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python scripts/eval_closed_lo
 
 CSV từng episode và cấu hình hiệu lực được lưu trong `$HWIL_DATA_ROOT/eval/`. [Bảng closed-loop v1](results/closed_loop_v1.md)
 
+Tạo lại báo cáo DAgger từ một thư mục dữ liệu có tập `v1`, ba checkpoint Transformer BC và CSV từng episode của Phase 5. Nếu tự chạy lại Phase 5, cập nhật `dagger.baseline_episodes` trong cấu hình thành đường dẫn CSV tương đối so với `HWIL_DATA_ROOT`. Đặt `HWIL_DAGGER_RESULTS` là thư mục xuất báo cáo.
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python scripts/run_dagger.py --config configs/dagger.yaml --results-dir "$HWIL_DAGGER_RESULTS"
+```
+
+Trên PowerShell với các biến môi trường tương ứng, chạy lệnh sau.
+
+```powershell
+$env:OPENBLAS_NUM_THREADS = '1'
+$env:OMP_NUM_THREADS = '1'
+.venv/Scripts/python.exe scripts/run_dagger.py --config configs/dagger.yaml --results-dir "$env:HWIL_DAGGER_RESULTS"
+```
+
+Ba vòng ghi `v1-dagger1` đến `v1-dagger3` dưới `$HWIL_DATA_ROOT/datasets/` và checkpoint dưới `$HWIL_DATA_ROOT/runs/dagger_v1/`. [Bảng, biểu đồ và seed va chạm DAgger](results/dagger_v1.md)
+
 ## Kết quả
 
-Các bảng số liệu đánh giá **open-loop** (`ADE`, `FDE`), **closed-loop** (tỷ lệ va chạm, quãng đường, tốc độ, `jerk`, lệch làn, số lần `fallback`), đường cong hội tụ **DAgger**, tỷ lệ tuân thủ lệnh ngôn ngữ và độ trễ suy luận CPU (`p50`/`p95`) sẽ được cập nhật trực tiếp từ các lần chạy thực tế qua từng giai đoạn.
+Ở vòng DAgger cuối, tỷ lệ va chạm qua ba seed huấn luyện giảm từ 32,33 ± 27,65% xuống 28,33 ± 20,50% ở mật độ thường. Ở mật độ cao, tỷ lệ tăng từ 68,33 ± 19,50% lên 78,67 ± 21,22%. [EXP-09 và cấu hình tái lập](docs/EXPERIMENTS.md#exp-09--ba-vòng-dagger-và-so-sánh-ghép-cặp-với-behavior-cloning)
+
+Các giai đoạn tiếp theo sẽ đo tỷ lệ tuân thủ lệnh ngôn ngữ và độ trễ suy luận CPU (`p50`/`p95`). Các bảng của Behavior Cloning ghi sai số waypoint, tỷ lệ va chạm, quãng đường, tốc độ, `jerk`, lệch làn và `fallback`. [Bảng open-loop v1](results/open_loop_v1.md) · [Bảng closed-loop v1](results/closed_loop_v1.md)
 
 Tạo lại bảng phân bố nhãn chỉ dẫn v1 bằng `.venv/bin/python scripts/label_instructions.py --config configs/language.yaml` sau khi đặt `HWIL_DATA_ROOT`. [Bảng phân bố nhãn](results/language_v1_labels.md)
 

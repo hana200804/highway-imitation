@@ -216,6 +216,14 @@ def _failure_context(env: AbstractEnv) -> Config:
     return result
 
 
+class RolloutHook(Protocol):
+    def start(self, env: AbstractEnv, seed: int) -> None: ...
+
+    def action(self, env: AbstractEnv, action: np.ndarray) -> np.ndarray: ...
+
+    def finish(self, *, terminated: bool, truncated: bool) -> None: ...
+
+
 def evaluate_episode(
     config: Config,
     seed: int,
@@ -223,12 +231,15 @@ def evaluate_episode(
     *,
     instruction_source: InstructionSource | None = None,
     prepare_env: Callable[[AbstractEnv], None] | None = None,
+    hook: RolloutHook | None = None,
 ) -> Config:
     """Run one seed with native IDM/MOBIL (None) or a learned waypoint policy."""
     settings = config["env"]
     if instruction_source is not None and policy is None:
         raise ValueError("An instruction source requires a learned policy")
     driver = LearnedDriver(config, *policy, instruction_source) if policy is not None else None
+    if hook is not None and driver is None:
+        raise ValueError("A rollout hook requires a learned policy")
     dt = config["sequence"]["dt"]
     steps: list[Step] = []
 
@@ -251,10 +262,14 @@ def evaluate_episode(
             ego = env.vehicle
             if not isinstance(env.action_type, ContinuousAction):
                 raise ValueError("Learned policy requires ContinuousAction")
+        if hook is not None:
+            hook.start(env, seed)
 
         position, lane = ego.position.copy(), ego.lane_index
         for step in range(1, horizon + 1):
             action = idle if driver is None else driver.act(env, step)
+            if hook is not None:
+                action = hook.action(env, action)
             _, _, terminated, truncated, _ = wrapped.step(action)
             if instruction_source is not None:
                 instruction_source.after_step(env)
@@ -272,6 +287,13 @@ def evaluate_episode(
                 break
             position, lane = ego.position.copy(), ego.lane_index
 
+        if hook is not None:
+            hook.finish(
+                terminated=bool(terminated or ego.crashed),
+                truncated=bool(
+                    truncated or (step == horizon and not terminated and not ego.crashed)
+                ),
+            )
         rejected = driver.safety.rejected_checks if driver else 0
         counts = driver.safety.counts if driver else {}
         return {

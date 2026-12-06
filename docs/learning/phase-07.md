@@ -39,6 +39,8 @@ Trong thử nghiệm ghép cặp, cả bốn chế độ nhận cùng lệnh yê
 
 Trên 414 cửa sổ test có thao tác, ADE trung bình theo ba seed là 0,5921 m với lệnh đúng, 1,5791 m với lệnh khác ngẫu nhiên, 1,0721 m với prefix rỗng và 1,0650 m với đối chứng Phase 4. Trên toàn bộ 5.304 cửa sổ, ADE của lệnh đúng là 0,1388 m và của Phase 4 là 0,1332 m. Mức cải thiện tập trung ở các thao tác hiếm.
 
+Phase 7B giữ nguyên các checkpoint huấn luyện trên quỹ đạo chuyên gia `v1`. So với Behavior Cloning, vòng DAgger cuối ở Phase 6 giảm tỷ lệ va chạm 4,00 điểm phần trăm ở mật độ thường và tăng 10,33 điểm phần trăm ở mật độ cao. Nhóm giữ dữ liệu `v1` vì DAgger chưa đạt mục tiêu giảm va chạm tại mật độ cao. [Kết quả DAgger](../../results/dagger_v1.md)
+
 Trong closed-loop, lệnh đúng đạt 32/100 lượt, gồm 20/20 giữ làn và 12/80 thao tác. Lệnh ngẫu nhiên đạt 31/100 và cũng đạt 12/80 thao tác. Lệnh đúng thực hiện được 4/15 lượt sang trái và 8/20 lượt giảm tốc. Cả bốn chế độ đạt 0 lượt sang phải và 0 lượt tăng tốc trong 2 s. Mô hình dùng thông tin lệnh rõ rệt trong dự đoán offline, còn mức tuân thủ khi tự lái cần được kiểm chứng trên nhiều checkpoint và kịch bản hơn.
 
 ## Năm câu hỏi phỏng vấn
