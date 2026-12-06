@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from math import ceil, dist, isclose
 from statistics import mean
 from time import perf_counter
+from typing import Protocol
 
 import gymnasium as gym
 import numpy as np
@@ -19,6 +20,16 @@ from hwil.controller import ControlCommand, PurePursuitController, to_env_action
 from hwil.data import EVAL_SEED_START, WorldFrame, capture_world_frame, install_idm_ego
 from hwil.dataset import Normalizer, build_history
 from hwil.safety import SafetyLayer, SafetyReason
+
+
+class InstructionSource(Protocol):
+    """Supply episode-local instruction tensors and observe their outcome."""
+
+    def before_predict(self, env: AbstractEnv, step: int, batch: dict[str, Tensor]) -> None: ...
+
+    def after_step(self, env: AbstractEnv) -> None: ...
+
+    def metrics(self) -> Config: ...
 
 
 def held_out_seeds(start: int, count: int, data_seeds: Iterable[int]) -> range:
@@ -47,8 +58,15 @@ def build_online_batch(frames: Iterable[WorldFrame], normalizer: Normalizer) -> 
 class LearnedDriver:
     """Episode-local history, safety counters, and actuator controller for one checkpoint."""
 
-    def __init__(self, config: Config, model: nn.Module, normalizer: Normalizer) -> None:
+    def __init__(
+        self,
+        config: Config,
+        model: nn.Module,
+        normalizer: Normalizer,
+        instruction_source: InstructionSource | None = None,
+    ) -> None:
         self.model = model
+        self.instruction_source = instruction_source
         self.normalizer = normalizer
         self.history: deque[WorldFrame] = deque(maxlen=config["sequence"]["history_frames"])
         self.neighbors = config["data"]["neighbors"]
@@ -70,6 +88,8 @@ class LearnedDriver:
             command = ControlCommand(0.0, 0.0)
         else:
             batch = build_online_batch(self.history, self.normalizer)
+            if self.instruction_source is not None:
+                self.instruction_source.before_predict(env, step, batch)
             started = perf_counter()
             prediction = self.model(batch)
             self.inference_ms.append((perf_counter() - started) * 1000.0)
@@ -150,11 +170,17 @@ def _failure_context(env: AbstractEnv) -> Config:
 
 
 def evaluate_episode(
-    config: Config, seed: int, policy: tuple[nn.Module, Normalizer] | None = None
+    config: Config,
+    seed: int,
+    policy: tuple[nn.Module, Normalizer] | None = None,
+    *,
+    instruction_source: InstructionSource | None = None,
 ) -> Config:
     """Run one seed with native IDM/MOBIL (None) or a learned waypoint policy."""
     settings = config["env"]
-    driver = LearnedDriver(config, *policy) if policy is not None else None
+    if instruction_source is not None and policy is None:
+        raise ValueError("An instruction source requires a learned policy")
+    driver = LearnedDriver(config, *policy, instruction_source) if policy is not None else None
     dt = config["sequence"]["dt"]
     steps: list[Step] = []
 
@@ -180,6 +206,8 @@ def evaluate_episode(
         for step in range(1, horizon + 1):
             action = idle if driver is None else driver.act(env, step)
             _, _, terminated, truncated, _ = wrapped.step(action)
+            if instruction_source is not None:
+                instruction_source.after_step(env)
             steps.append(
                 Step(
                     speed=ego.speed,
@@ -215,4 +243,5 @@ def evaluate_episode(
             "first_rejection_step": driver.first_rejection_step if driver else None,
             "last_safety_reason": driver.last_reason if driver else None,
             **_failure_context(env),
+            **(instruction_source.metrics() if instruction_source is not None else {}),
         }

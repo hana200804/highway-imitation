@@ -241,43 +241,44 @@ class InstructionValidator:
         self.config = config
         self.rejection_counts: Counter[Reason] = Counter()
 
-    def _reject(
-        self, reason: Reason, instruction: Instruction | None = None, confidence: float = 0.0
-    ) -> Decision:
-        self.rejection_counts[reason] += 1
-        _LOGGER.warning("Instruction rejected: %s", reason)
-        return Decision(False, reason, instruction, confidence)
-
     def check(self, instruction_text: str, ego_state: EgoState, scene: Scene) -> Decision:
+        decision = self.assess(instruction_text, ego_state, scene)
+        if not decision.accepted:
+            self.rejection_counts[decision.reason] += 1
+            _LOGGER.warning("Instruction rejected: %s", decision.reason)
+        return decision
+
+    def assess(self, instruction_text: str, ego_state: EgoState, scene: Scene) -> Decision:
+        """Check a candidate without recording a submitted instruction."""
         words = _words(instruction_text)
         if not words:
-            return self._reject(Reason.EMPTY)
+            return Decision(False, Reason.EMPTY, None, 0.0)
         unk_fraction = sum(not self.tokenizer.is_known(word) for word in words) / len(words)
         if unk_fraction > self.config.max_unk_fraction:
-            return self._reject(Reason.OUT_OF_VOCAB)
+            return Decision(False, Reason.OUT_OF_VOCAB, None, 0.0)
 
         command = " ".join(words)
         matches = [
             label for label, rule in _INSTRUCTION_PATTERNS.items() if rule.fullmatch(command)
         ]
         if len(matches) != 1:
-            return self._reject(Reason.LOW_CONFIDENCE)
+            return Decision(False, Reason.LOW_CONFIDENCE, None, 0.0)
         instruction = matches[0]
         confidence = 1.0 - unk_fraction
 
         if instruction in LANE_OFFSETS:
             target_lane = ego_state.lane_index + LANE_OFFSETS[instruction]
             if not 0 <= target_lane < scene.lane_count:
-                return self._reject(Reason.NO_SUCH_LANE, instruction, confidence)
+                return Decision(False, Reason.NO_SUCH_LANE, instruction, confidence)
             if any(
                 neighbor.lane_index == target_lane
                 and abs(neighbor.longitudinal_offset_m) <= self.config.target_lane_gap_m
                 for neighbor in scene.neighbors
             ):
-                return self._reject(Reason.TARGET_LANE_OCCUPIED, instruction, confidence)
+                return Decision(False, Reason.TARGET_LANE_OCCUPIED, instruction, confidence)
         if instruction == Instruction.SPEED_UP and ego_state.speed_mps >= scene.speed_limit_mps:
-            return self._reject(Reason.AT_SPEED_LIMIT, instruction, confidence)
+            return Decision(False, Reason.AT_SPEED_LIMIT, instruction, confidence)
         min_with_margin = self.config.min_speed_mps + self.config.min_speed_margin_mps
         if instruction == Instruction.SLOW_DOWN and ego_state.speed_mps <= min_with_margin:
-            return self._reject(Reason.BELOW_MIN_SPEED, instruction, confidence)
+            return Decision(False, Reason.BELOW_MIN_SPEED, instruction, confidence)
         return Decision(True, Reason.OK, instruction, confidence)

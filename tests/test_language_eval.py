@@ -1,0 +1,129 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import torch
+
+from hwil.config import load_config
+from hwil.data import collect_episode, load_data_config
+from hwil.dataset import Normalizer, WindowDataset
+from hwil.eval import evaluate_episode
+from hwil.language import (
+    EgoState,
+    Instruction,
+    InstructionValidator,
+    NeighborState,
+    Scene,
+    ValidatorConfig,
+    WordTokenizer,
+)
+from hwil.language_eval import InstructionRollout
+from scripts.eval_closed_loop import load_eval_config
+
+CONFIGS = Path(__file__).resolve().parents[1] / "configs"
+
+
+def rollout(source, mode="correct"):
+    config = load_config(CONFIGS / "language.yaml")
+    pools = config["paraphrases"]
+    tokenizer = WordTokenizer.fit(pools["train"], **config["tokenizer"])
+    validator = InstructionValidator(tokenizer, ValidatorConfig(**config["validator"]))
+    return InstructionRollout(
+        source,
+        validator,
+        pools["held_out"],
+        mode=mode,
+        seed=42,
+        response_steps=2,
+        speed_delta_mps=1,
+    )
+
+
+@pytest.mark.parametrize(
+    ("phrase", "ego", "scene", "reason"),
+    [
+        ("Shift left", EgoState(0, 20), Scene(3, 30), "NO_SUCH_LANE"),
+        (
+            "Shift left",
+            EgoState(1, 20),
+            Scene(3, 30, (NeighborState(0, -5),)),
+            "TARGET_LANE_OCCUPIED",
+        ),
+        ("Speed up", EgoState(1, 30), Scene(3, 30), "AT_SPEED_LIMIT"),
+        ("xyzzy", EgoState(1, 20), Scene(3, 30), "OUT_OF_VOCAB"),
+        ("", EgoState(1, 20), Scene(3, 30), "EMPTY"),
+    ],
+)
+def test_rejected_request_is_replaced_before_inference(monkeypatch, phrase, ego, scene, reason):
+    monkeypatch.setattr("hwil.language_eval.instruction_scene", lambda env: (ego, scene))
+    request = rollout(lambda env: phrase)
+    expected, mask = request.validator.tokenizer.encode(request.fallback_text)
+    for step in (5, 6):
+        batch = {}
+        request.before_predict(None, step, batch)
+        np.testing.assert_array_equal(batch["instr_tokens"][0], expected)
+        np.testing.assert_array_equal(batch["instr_mask"][0], mask)
+    assert request.validator.rejection_counts == {reason: 1}
+    assert request.metrics()["instruction_reason"] == reason
+    assert request.metrics()["input_instruction"] == Instruction.KEEP_LANE
+    assert request.metrics()["followed"] is None
+
+
+@pytest.mark.parametrize("mode", ["correct", "random", "empty", "no_language"])
+def test_ablation_scores_the_requested_lane(monkeypatch, mode):
+    start = EgoState(1, 20)
+    monkeypatch.setattr("hwil.language_eval.instruction_scene", lambda env: (start, Scene(3, 30)))
+    request = rollout(lambda env: "Shift left", mode)
+    ego = SimpleNamespace(lane_index=("0", "1", 0), speed=20, crashed=False, on_road=True)
+    env = SimpleNamespace(vehicle=ego)
+    batch = {}
+    request.before_predict(env, 5, batch)
+    if mode == "empty":
+        assert not batch["instr_mask"].any()
+    if mode == "no_language":
+        assert not batch
+    if mode == "random":
+        assert request.metrics()["input_instruction"] != Instruction.LANE_LEFT
+    request.after_step(env)
+    assert request.metrics()["followed"] is True
+    assert not request.validator.rejection_counts
+
+
+@pytest.mark.smoke
+def test_closed_loop_passes_only_fallback_to_model():
+    evaluation = load_eval_config(CONFIGS / "eval_closed_loop.yaml")
+    normal = evaluation["traffic_envs"]["normal"]
+    env = {
+        **normal,
+        "config": {
+            **normal["config"],
+            "duration": 1.2,
+            "vehicles_count": 0,
+            "action": evaluation["learned_action"],
+        },
+    }
+    data = load_data_config(CONFIGS / "data_v1.yaml")
+    data["env"]["config"].update(duration=3, vehicles_count=0)
+    windows = WindowDataset([(3, collect_episode(data, seed=3).arrays)])
+    normalizer = Normalizer.fit(windows.raw_windows)
+    request = rollout(lambda env: "xyzzy")
+    expected, mask = request.validator.tokenizer.encode(request.fallback_text)
+    seen = []
+
+    class RecordingModel(torch.nn.Module):
+        def forward(self, batch):
+            np.testing.assert_array_equal(batch["instr_tokens"][0], expected)
+            np.testing.assert_array_equal(batch["instr_mask"][0], mask)
+            seen.append(batch)
+            return torch.zeros(1, 10, 2)
+
+    row = evaluate_episode(
+        {**evaluation, "env": env},
+        100000,
+        (RecordingModel(), normalizer),
+        instruction_source=request,
+    )
+    assert len(seen) == 2
+    assert row["instruction_step"] == 5
+    assert row["instruction_reason"] == "OUT_OF_VOCAB"
