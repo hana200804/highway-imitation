@@ -1,0 +1,217 @@
+"""Deterministic episode-level train/val/test splitting, leakage checks, and JSON I/O."""
+
+import json
+import math
+from collections.abc import Iterable, Mapping, Sequence
+from decimal import Decimal
+from pathlib import Path
+
+import numpy as np
+
+SPLIT_NAMES: tuple[str, str, str] = ("train", "val", "test")
+type EpisodeId = str | int
+
+
+class EpisodeSplit(dict[str, list[EpisodeId]]):
+    """Dictionary of ``train``/``val``/``test`` episode ID lists with split provenance."""
+
+    seed: int | None
+    fractions: tuple[float, float, float] | None
+
+    def __init__(
+        self,
+        splits: Mapping[str, Sequence[EpisodeId]],
+        *,
+        seed: int | None = None,
+        fractions: tuple[float, float, float] | None = None,
+    ) -> None:
+        ordered: dict[str, list[EpisodeId]] = {}
+        for name in SPLIT_NAMES:
+            if name in splits:
+                ordered[name] = list(splits[name])
+        for key, value in splits.items():
+            if key not in ordered:
+                ordered[key] = list(value)
+        super().__init__(ordered)
+        self.seed = seed
+        self.fractions = fractions
+
+    def copy(self) -> "EpisodeSplit":
+        return EpisodeSplit(self, seed=self.seed, fractions=self.fractions)
+
+
+def _normalize_episode_id(episode_id: object) -> EpisodeId:
+    if isinstance(episode_id, bool):
+        raise ValueError("Episode IDs must be strings or integers, not booleans")
+    if isinstance(episode_id, (int, np.integer)):
+        return int(episode_id)
+    if isinstance(episode_id, (str, np.str_)):
+        return str(episode_id)
+    raise ValueError(f"Unsupported episode ID type: {type(episode_id).__name__}")
+
+
+def _validate_seed(seed: object) -> int:
+    if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or int(seed) < 0:
+        raise ValueError(f"seed must be a non-negative integer, got {seed!r}")
+    return int(seed)
+
+
+def _validate_fractions(fractions: Sequence[float]) -> tuple[float, float, float]:
+    if isinstance(fractions, (str, bytes)) or len(fractions) != 3:
+        raise ValueError("fractions must be a 3-element sequence for (train, val, test)")
+    parsed = tuple(float(f) for f in fractions)
+    if any(not math.isfinite(f) or f < 0.0 for f in parsed):
+        raise ValueError(f"fractions must be finite and non-negative, got {parsed}")
+    if not math.isclose(sum(parsed), 1.0, rel_tol=0.0, abs_tol=1e-6):
+        raise ValueError(f"fractions must sum to 1.0, got {parsed} (sum={sum(parsed)})")
+    return (parsed[0], parsed[1], parsed[2])
+
+
+def _compute_split_sizes(total: int, fractions: tuple[float, float, float]) -> tuple[int, int, int]:
+    """Apportion ``total`` episodes using Hamilton's largest-remainder method.
+
+    Exact decimal quotas ``q_i = total * w_i / sum(w)`` are floored first; any remaining
+    episodes ``total - sum(floor(q_i))`` are assigned one each to the splits with the
+    largest fractional remainders ``q_i - floor(q_i)``, breaking ties in ``(train, val,
+    test)`` order. Every split size stays within ``[floor(q_i), ceil(q_i)]``.
+    """
+    weights = [Decimal(str(f)) for f in fractions]
+    weight_sum = sum(weights)
+    quotas = [(Decimal(total) * w) / weight_sum for w in weights]
+    counts = [int(q) for q in quotas]
+    remainders = [q - Decimal(c) for q, c in zip(quotas, counts, strict=True)]
+
+    missing = total - sum(counts)
+    priority = sorted(range(3), key=lambda idx: (-remainders[idx], idx))
+    for idx in priority[:missing]:
+        counts[idx] += 1
+    return (counts[0], counts[1], counts[2])
+
+
+def assert_no_leakage(split: Mapping[str, Sequence[EpisodeId]]) -> None:
+    """Raise ``ValueError`` if ``split`` has invalid keys, duplicates, or cross-split overlap."""
+    if not isinstance(split, Mapping):
+        raise ValueError("split must be a mapping of split names to episode ID sequences")
+    if set(split.keys()) != set(SPLIT_NAMES):
+        raise ValueError(f"split must have keys {set(SPLIT_NAMES)}, got {set(split.keys())}")
+
+    sets_by_name: dict[str, set[EpisodeId]] = {}
+    for name in SPLIT_NAMES:
+        raw_items = split[name]
+        if isinstance(raw_items, (str, bytes)) or not isinstance(raw_items, Sequence):
+            raise ValueError(f"split[{name!r}] must be a sequence of episode IDs")
+        items = [_normalize_episode_id(item) for item in raw_items]
+        unique = set(items)
+        if len(unique) != len(items):
+            raise ValueError(f"Duplicate episode IDs within split {name!r}")
+        sets_by_name[name] = unique
+
+    for i, first in enumerate(SPLIT_NAMES):
+        for second in SPLIT_NAMES[i + 1 :]:
+            overlap = sets_by_name[first] & sets_by_name[second]
+            if overlap:
+                sample = sorted(repr(x) for x in overlap)
+                raise ValueError(
+                    f"Episode leakage between {first!r} and {second!r}: {', '.join(sample)}"
+                )
+
+
+def split_episodes(
+    episode_ids: Iterable[EpisodeId],
+    fractions: Sequence[float] = (0.7, 0.15, 0.15),
+    seed: int = 0,
+) -> EpisodeSplit:
+    """Deterministically partition ``episode_ids`` into ``train``, ``val``, and ``test``.
+
+    Rounding rule
+    -------------
+    Split sizes are computed via Hamilton's largest-remainder method in exact decimal
+    arithmetic: each split first receives ``floor(N * f_i)`` episodes, and the remaining
+    ``N - sum(floor(N * f_i))`` episodes go one apiece to the splits with the largest
+    fractional remainders, breaking ties in ``("train", "val", "test")`` order.
+
+    Shuffling uses an isolated ``numpy.random.default_rng(seed)`` instance so global RNG
+    state is neither read nor mutated.
+    """
+    if isinstance(episode_ids, (str, bytes)):
+        raise ValueError("episode_ids must be an iterable of episode IDs, not a string")
+    ids = [_normalize_episode_id(ep_id) for ep_id in episode_ids]
+    if not ids:
+        raise ValueError("episode_ids must not be empty")
+    if len(set(ids)) != len(ids):
+        raise ValueError("episode_ids must contain unique episode IDs")
+
+    validated_fractions = _validate_fractions(fractions)
+    validated_seed = _validate_seed(seed)
+    n_train, n_val, _ = _compute_split_sizes(len(ids), validated_fractions)
+
+    rng = np.random.default_rng(validated_seed)
+    permutation = rng.permutation(len(ids))
+    shuffled = [ids[int(idx)] for idx in permutation]
+
+    result = EpisodeSplit(
+        {
+            "train": shuffled[:n_train],
+            "val": shuffled[n_train : n_train + n_val],
+            "test": shuffled[n_train + n_val :],
+        },
+        seed=validated_seed,
+        fractions=validated_fractions,
+    )
+    assert_no_leakage(result)
+    return result
+
+
+def save_split(
+    split: Mapping[str, Sequence[EpisodeId]],
+    path: str | Path,
+    *,
+    seed: int | None = None,
+    fractions: Sequence[float] | None = None,
+) -> Path:
+    """Validate ``split`` and write it to ``path`` as JSON with ``seed`` and ``fractions``."""
+    assert_no_leakage(split)
+
+    recorded_seed = getattr(split, "seed", None) if seed is None else seed
+    if recorded_seed is not None:
+        recorded_seed = _validate_seed(recorded_seed)
+
+    raw_fractions = getattr(split, "fractions", None) if fractions is None else fractions
+    recorded_fractions = (
+        list(_validate_fractions(raw_fractions)) if raw_fractions is not None else None
+    )
+
+    payload = {
+        "seed": recorded_seed,
+        "fractions": recorded_fractions,
+        **{name: [_normalize_episode_id(ep_id) for ep_id in split[name]] for name in SPLIT_NAMES},
+    }
+
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    return target
+
+
+def load_split(path: str | Path) -> EpisodeSplit:
+    """Load an episode split JSON file from ``path`` and verify there is no leakage."""
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"Expected a JSON object in {path}")
+    missing = {"seed", "fractions", *SPLIT_NAMES} - set(raw.keys())
+    if missing:
+        raise ValueError(f"Split JSON in {path} is missing keys: {sorted(missing)}")
+
+    seed = None if raw["seed"] is None else _validate_seed(raw["seed"])
+    fractions = None if raw["fractions"] is None else _validate_fractions(raw["fractions"])
+
+    splits: dict[str, list[EpisodeId]] = {}
+    for name in SPLIT_NAMES:
+        value = raw[name]
+        if isinstance(value, (str, bytes)) or not isinstance(value, list):
+            raise ValueError(f"Expected JSON list for {name!r} in {path}")
+        splits[name] = [_normalize_episode_id(item) for item in value]
+
+    result = EpisodeSplit(splits, seed=seed, fractions=fractions)
+    assert_no_leakage(result)
+    return result
