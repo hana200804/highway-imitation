@@ -26,3 +26,29 @@ Mỗi cửa sổ dùng `K = 5` khung thật đến `t` và `N = 10` điểm đí
 Runner Phase 6B có thể nối `start_episode`, `record_frame`, `end_episode` và `save` của `DaggerRecorder` vào vòng thu thập. `make_dagger_dataloaders` trả các bộ nạp train, val và test, với bộ chuẩn hóa ở `loaders["train"].dataset.normalizer`. Khi lưu checkpoint, đặt `data.version` theo `normalizer.data_version` để giữ đúng phiên bản dữ liệu gộp.
 
 Một phép đo nhanh với seed 1000 và 50 xe lân cận mất 936,61 ms cho một lần gọi `expert_relabel` sau bước điều khiển đầu tiên. Phép đo gồm sao chép môi trường và mô phỏng đủ 10 bước chuyên gia.
+
+## Chi phí gán nhãn và tối ưu
+
+Hồ sơ `cProfile` gồm 20 lượt `expert_relabel` từ cùng trạng thái sau bước điều khiển đầu tiên của seed 1000, với 50 xe lân cận. Bản gốc mất tổng cộng 46,040 s trong hồ sơ.
+
+| Thao tác gốc | Thời gian tích lũy |
+|---|---:|
+| Mô phỏng các bước con (`_simulate`) | 44,105 s |
+| Tra xe trước/sau (`Road.neighbour_vehicles`) | 22,862 s |
+| Xử lý cặp có thể va chạm (`handle_collisions`) | 9,364 s |
+| Tìm làn gần nhất (`get_closest_lane_index`) | 2,567 s |
+| Tạo quan sát Kinematics | 1,531 s |
+| Sao chép môi trường | 0,337 s |
+
+Các thời gian tích lũy bao gồm lời gọi con. Bản tối ưu giữ toàn bộ xe và bộ sinh số ngẫu nhiên độc lập của bản sao. Trên đường thẳng theo trục x, nó chia sẻ tọa độ làn trong mỗi bước con, giữ thứ tự xử lý khi hòa và dùng khoảng cách theo từng trục để lọc các cặp chắc chắn vượt ngoài bán kính kiểm tra của HighwayEnv. Các cặp còn lại đi qua hàm va chạm gốc theo đúng thứ tự. Với quan sát Kinematics sắp xếp, bản sao chỉ thực hiện phần mô phỏng vật lý. Quan sát xáo trộn vẫn chạy bước môi trường đầy đủ để giữ thứ tự tiêu thụ số ngẫu nhiên. Hình học, vật thể và biến thể môi trường ngoài phạm vi trên dùng truy vấn gốc. Có thể chạy đường tham chiếu bằng `expert_relabel(env, optimize=False)`.
+
+| Cảnh | Số lượt mỗi bản | Wall gốc → tối ưu (ms) | CPU gốc → tối ưu (ms) |
+|---|---:|---:|---:|
+| 50 xe, mật độ 1,0 | 20 | 1.176,12 → 245,55 | 960,99 → 189,31 |
+| 75 xe, mật độ 1,6 | 6 | 2.759,29 → 373,04 | 1.955,25 → 290,08 |
+
+Bảng ghi trung bình của các lượt đo xen kẽ hai bản trên cùng một trạng thái sau khi làm nóng. Hồ sơ 20 lượt của bản tối ưu với 50 xe mất 8,431 s. Kiểm thử trên sáu trạng thái đã đi qua ở hai mật độ cho cùng quỹ đạo, lệnh đầu tiên và cờ hợp lệ với bản gốc.
+
+`relabel_every` mặc định là 1 và ghi nhãn tương lai ở mọi khung đủ điều kiện. Khi cần giảm thời gian thu thập, truyền `relabel_every` từ cấu hình vào `DaggerRecorder`. Ví dụ, giá trị 2 chỉ gán nhãn tương lai ở các khung 0, 2, 4, … trong mỗi episode. Các khung xen kẽ vẫn được lưu và vẫn lấy lệnh chuyên gia bằng một bước mô phỏng chính sách để trộn lệnh. Mặt nạ tương lai của chúng là `False`, nên tập train có ít điểm neo hơn mà vẫn giữ lịch sử liên tục.
+
+Với 50 xe, lượt hỏi lệnh một bước mất trung bình 32,99 ms wall và 26,16 ms CPU. Nếu thu 40 episode, mỗi episode 150 bước, phần gán nhãn ước tính mất 24,6 phút wall ở nhịp 1 hoặc 13,9 phút wall ở nhịp 2. Đây là phép ngoại suy từ thời gian mỗi lượt, còn thời gian của cả vòng gồm thu thập, huấn luyện lại và đánh giá.
