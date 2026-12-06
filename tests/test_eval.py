@@ -123,7 +123,7 @@ def test_closed_loop_one_seed_six_steps_per_policy_and_traffic(tmp_path, recorde
             assert row["safety_checks"] == row["fallback_count"] == row["rejections"] == "2"
             assert float(row["mean_inference_ms"]) > 0
             assert float(row["mean_obs_age_ms"]) >= float(row["mean_inference_ms"])
-    assert (results_dir / "closed_loop_v1.csv").is_file()
+    assert b"\r" not in (results_dir / "closed_loop_v1.csv").read_bytes()
     markdown = (results_dir / "closed_loop_v1.md").read_text(encoding="utf-8")
     table = [line for line in markdown.splitlines() if line.startswith("|")]
     assert {line.count("|") for line in table} == {10}

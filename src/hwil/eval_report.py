@@ -95,7 +95,7 @@ def write_report(
     summary = summarize_episodes(episodes)
     results_dir.mkdir(parents=True, exist_ok=True)
     with (results_dir / "closed_loop_v1.csv").open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(summary[0]))
+        writer = csv.DictWriter(stream, fieldnames=list(summary[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(summary)
     evaluation = config["evaluation"]
