@@ -28,6 +28,32 @@ class Episode:
     env_config: Config
 
 
+@dataclass(frozen=True)
+class WorldFrame:
+    """Policy-rate vehicle state in the same format as a recorded episode row."""
+
+    ego: np.ndarray
+    neighbors: np.ndarray
+    neighbor_mask: np.ndarray
+
+
+def capture_world_frame(env: AbstractEnv, neighbor_count: int) -> WorldFrame:
+    """Read ego and nearest neighbors, ordered by world-frame Euclidean distance."""
+    ego = env.vehicle
+    nearest = sorted(
+        (vehicle for vehicle in env.road.vehicles if vehicle is not ego),
+        key=lambda vehicle: dist(ego.position, vehicle.position),
+    )[:neighbor_count]
+    neighbors = np.zeros((neighbor_count, 5), dtype=np.float32)
+    for index, vehicle in enumerate(nearest):
+        neighbors[index] = (*vehicle.position, vehicle.heading, *vehicle.velocity)
+    return WorldFrame(
+        ego=np.asarray((*ego.position, ego.heading, ego.speed, *ego.velocity), dtype=np.float32),
+        neighbors=neighbors,
+        neighbor_mask=np.arange(neighbor_count) < len(nearest),
+    )
+
+
 def load_data_config(path: str | Path) -> Config:
     """Load collection settings over the base YAML referenced by extends."""
     path = Path(path)
@@ -88,21 +114,15 @@ def collect_episode(config: Config, seed: int) -> Episode:
 
         while True:
             _, _, terminated, truncated, _ = rollout.step(idle)
+            frame = capture_world_frame(env, neighbor_count)
             timestamps.append(env.steps / sim_hz)
-            ego_rows.append((*expert.position, expert.heading, expert.speed, *expert.velocity))
+            ego_rows.append(frame.ego)
             lanes.append(expert.lane_index[2])
             # Vehicle.step consumes this dictionary after clipping the physical command.
             actions.append((expert.action["acceleration"], expert.action["steering"]))
 
-            nearest = sorted(
-                (vehicle for vehicle in env.road.vehicles if vehicle is not expert),
-                key=lambda vehicle: dist(expert.position, vehicle.position),
-            )[:neighbor_count]
-            neighbors = np.zeros((neighbor_count, 5), dtype=np.float32)
-            for index, vehicle in enumerate(nearest):
-                neighbors[index] = (*vehicle.position, vehicle.heading, *vehicle.velocity)
-            neighbor_rows.append(neighbors)
-            masks.append(np.arange(neighbor_count) < len(nearest))
+            neighbor_rows.append(frame.neighbors)
+            masks.append(frame.neighbor_mask)
             flags.append((expert.crashed, terminated, truncated, not expert.on_road))
             if terminated or truncated or expert.crashed:
                 break
