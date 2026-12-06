@@ -27,6 +27,7 @@ from hwil.transforms import heading_world_to_ego, vectors_world_to_ego, world_to
 EGO_FEATURE_DIM = 6
 NBR_FEATURE_DIM = 6
 TARGET_DIM = 2
+EXPERT_FUTURE_FIELDS = frozenset({"expert_future", "expert_future_valid"})
 
 
 def load_dataset_config(path: str | Path) -> Config:
@@ -244,18 +245,39 @@ def build_episode_windows(
         raise ValueError(f"Expected t shape ({num_frames},), got {timestamps.shape}")
 
     neighbors, neighbor_mask = _align_neighbor_slots(neighbors, neighbor_mask, max_neighbors)
-    t_indices, hist_indices, target_indices = verified_window_indices(
-        num_frames, history_frames=history_frames, prediction_steps=prediction_steps
-    )
+    expert_fields = EXPERT_FUTURE_FIELDS & episode.keys()
+    if expert_fields:
+        if expert_fields != EXPERT_FUTURE_FIELDS:
+            raise ValueError("Relabelled episodes require expert_future and expert_future_valid")
+        if history_frames < 1 or prediction_steps < 1:
+            raise ValueError("history_frames (K) and prediction_steps (N) must be >= 1")
+        future = np.asarray(episode["expert_future"])
+        valid = np.asarray(episode["expert_future_valid"])
+        if future.shape != (num_frames, prediction_steps, 6):
+            raise ValueError(f"Expected expert_future shape ({num_frames}, {prediction_steps}, 6)")
+        if valid.shape != (num_frames,) or valid.dtype != np.bool_:
+            raise ValueError(f"Expected boolean expert_future_valid shape ({num_frames},)")
+        # A cloned future is independent of the remaining length of the live episode.
+        first_t = history_frames - 1
+        t_indices = np.flatnonzero(valid[first_t:]) + first_t
+        hist_indices = t_indices[:, None] + np.arange(-first_t, 1, dtype=np.int64)
+        labeled_futures = future[t_indices]
+        if not np.isfinite(labeled_futures).all():
+            raise ValueError("Valid expert futures must be finite")
+        target_world_xy = labeled_futures[..., :2]
+    else:
+        t_indices, hist_indices, target_indices = verified_window_indices(
+            num_frames, history_frames=history_frames, prediction_steps=prediction_steps
+        )
+        target_world_xy = ego[target_indices, :2]
     nbr_mask_win = neighbor_mask[hist_indices]
     ego_hist_feat, nbr_hist_feat = _transform_history(
         ego[hist_indices], neighbors[hist_indices], nbr_mask_win
     )
 
-    # Future target waypoints: slice strictly from target_indices (t+1 .. t+N).
+    # Both recorded expert motion and cloned futures are expressed at the live anchor pose.
     anchor_xy = ego[t_indices, 0:2]
     anchor_heading = ego[t_indices, 2]
-    target_world_xy = ego[target_indices, 0:2]  # (W, N, 2)
     target_ego_xy = world_to_ego(
         target_world_xy, anchor_xy[:, None, :], anchor_heading[:, None]
     ).astype(np.float32)
@@ -288,34 +310,38 @@ def build_window(
     neighbor_mask = np.asarray(episode["neighbor_mask"], dtype=np.bool_)
 
     num_frames = ego.shape[0]
-    max_t = num_frames - 1 - prediction_steps
+    expert_fields = EXPERT_FUTURE_FIELDS & episode.keys()
+    observed_future_steps = 0 if expert_fields else prediction_steps
+    max_t = num_frames - 1 - observed_future_steps
     if t < history_frames - 1 or t > max_t:
         raise ValueError(f"t={t} out of valid window range [{history_frames - 1}, {max_t}]")
     neighbors, neighbor_mask = _align_neighbor_slots(neighbors, neighbor_mask, max_neighbors)
 
-    t_arr = np.asarray([t], dtype=np.int64)
-    hist_idx = np.arange(t - history_frames + 1, t + 1, dtype=np.int64)[None, :]
-    target_idx = np.arange(t + 1, t + prediction_steps + 1, dtype=np.int64)[None, :]
-    assert_no_temporal_leakage(t_arr, hist_idx, target_idx, num_frames)
+    if not expert_fields:
+        t_arr = np.asarray([t], dtype=np.int64)
+        hist_idx = np.arange(t - history_frames + 1, t + 1, dtype=np.int64)[None, :]
+        target_idx = np.arange(t + 1, t + prediction_steps + 1, dtype=np.int64)[None, :]
+        assert_no_temporal_leakage(t_arr, hist_idx, target_idx, num_frames)
 
-    # Slice only the sub-arrays for [t-K+1 .. t+N] via a compact window build.
     sub_start = t - history_frames + 1
-    sub_stop = t + prediction_steps + 1
+    sub_stop = t + observed_future_steps + 1
     sub_episode = {
         "ego": ego[sub_start:sub_stop],
         "t": timestamps[sub_start:sub_stop],
         "neighbors": neighbors[sub_start : t + 1],
         "neighbor_mask": neighbor_mask[sub_start : t + 1],
     }
-    # Pad neighbor length to sub_stop with unused zeros so build_episode_windows sees length K+N
-    # without ever reading episode['neighbors'][t+1:].
-    pad_len = prediction_steps
-    sub_episode["neighbors"] = np.pad(
-        sub_episode["neighbors"], ((0, pad_len), (0, 0), (0, 0)), mode="constant"
-    )
-    sub_episode["neighbor_mask"] = np.pad(
-        sub_episode["neighbor_mask"], ((0, pad_len), (0, 0)), mode="constant", constant_values=False
-    )
+    if expert_fields:
+        for key in expert_fields:
+            sub_episode[key] = np.asarray(episode[key])[sub_start:sub_stop]
+    else:
+        # Pad future neighbor slots without reading observations past the anchor.
+        sub_episode["neighbors"] = np.pad(
+            sub_episode["neighbors"], ((0, prediction_steps), (0, 0), (0, 0))
+        )
+        sub_episode["neighbor_mask"] = np.pad(
+            sub_episode["neighbor_mask"], ((0, prediction_steps), (0, 0))
+        )
     win = build_episode_windows(
         sub_episode,
         episode_id=episode_id,
@@ -323,6 +349,8 @@ def build_window(
         prediction_steps=prediction_steps,
         max_neighbors=neighbors.shape[1],
     )
+    if not len(win.t):
+        raise ValueError(f"No valid expert future at frame t={t}")
     return {
         "ego_hist": win.ego_hist[0],
         "nbr_hist": win.nbr_hist[0],

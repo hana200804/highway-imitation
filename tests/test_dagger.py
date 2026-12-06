@@ -160,6 +160,9 @@ def test_recorder_schema_and_crash_frame(data_root, caplog):
         data_root, iteration=1, beta=0.5, policy_checkpoint="best.pt", seeds=[1_000], neighbors=3
     )
     with make_highway("ContinuousAction") as wrapped:
+        wrapped.reset(seed=10)
+        with pytest.raises(ValueError, match="reset seed"):
+            recorder.start_episode(1_000, wrapped)
         wrapped.reset(seed=1_000)
         recorder.start_episode(1_000, wrapped)
         label = recorder.record_frame()

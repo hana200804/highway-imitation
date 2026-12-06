@@ -13,8 +13,10 @@ from random import Random
 from tempfile import TemporaryDirectory
 
 import numpy as np
+import torch
 from gymnasium import Env
 from highway_env.envs.common.abstract import AbstractEnv
+from torch.utils.data import DataLoader
 
 from hwil.config import Config, git_provenance, resolve_data_root
 from hwil.data import (
@@ -25,7 +27,18 @@ from hwil.data import (
     collection_seeds,
     install_idm_ego,
 )
-from hwil.dataset import load_dataset_metadata
+from hwil.dataset import (
+    EXPERT_FUTURE_FIELDS,
+    Normalizer,
+    WindowDataset,
+    assert_window_splits_disjoint,
+    compute_file_sha256,
+    kept_episode_entries,
+    load_dataset_metadata,
+    load_episode_npz,
+    parse_episode_int_id,
+)
+from hwil.split import load_split
 
 BASE_VERSION = "v1"
 LOGGER = logging.getLogger(__name__)
@@ -252,6 +265,8 @@ class DaggerRecorder:
         if seed not in self.seeds or seed in self._episodes:
             raise ValueError(f"Undeclared or already-recorded seed: {seed}")
         live = env.unwrapped
+        if live.np_random_seed != seed:
+            raise ValueError("The environment reset seed must match the declared episode seed")
         policy_hz = live.config["policy_frequency"]
         sim_hz = live.config["simulation_frequency"]
         if (
@@ -381,3 +396,87 @@ class DaggerRecorder:
             )
             staging.rename(self.directory)
         return self.directory
+
+
+def load_dagger_datasets(
+    config: Config, iteration: int, *, data_root: str | Path | None = None
+) -> dict[str, WindowDataset]:
+    """Aggregate v1 train and DAgger versions through iteration, preserving the v1 holdouts."""
+    root = Path(data_root) if data_root is not None else resolve_data_root()
+    lineage, _ = _load_lineage(root, iteration)
+    datasets_dir = root / "datasets"
+    base_dir = datasets_dir / BASE_VERSION
+    split_path = base_dir / "splits" / "split.json"
+    split = load_split(split_path)
+    sequence = config["sequence"]
+    prediction_steps = sequence["prediction_steps"]
+    window_settings = {
+        "history_frames": sequence["history_frames"],
+        "prediction_steps": prediction_steps,
+        "max_neighbors": config["data"]["neighbors"],
+    }
+
+    # Verify episode IDs as well as seed lineage; different IDs can normalize
+    # to the same integer used by the model-facing dataset metadata.
+    base_files = {
+        parse_episode_int_id(entry["episode_id"]): entry["file"]
+        for entry in kept_episode_entries(lineage[BASE_VERSION])
+    }
+    train_episodes = [
+        (episode_id, load_episode_npz(base_dir / base_files[parse_episode_int_id(episode_id)]))
+        for episode_id in split["train"]
+    ]
+    occupied_ids = {parse_episode_int_id(ep_id) for ids in split.values() for ep_id in ids}
+    for index in range(1, iteration + 1):
+        version = _dataset_version(index)
+        metadata = lineage[version]
+        collected_sequence = metadata["sequence"]
+        if collected_sequence["prediction_steps"] != prediction_steps or not isclose(
+            collected_sequence["dt"], sequence["dt"]
+        ):
+            raise ValueError(f"Sequence settings of {version!r} do not match the training config")
+        for entry in metadata["episodes"]:
+            episode_id = entry["episode_id"]
+            numeric_id = parse_episode_int_id(episode_id)
+            if numeric_id in occupied_ids or numeric_id != entry["seed"]:
+                raise ValueError(f"Invalid or reused DAgger episode ID {episode_id!r}")
+            episode = load_episode_npz(datasets_dir / version / entry["file"])
+            if not EXPERT_FUTURE_FIELDS <= episode.keys():
+                raise ValueError(f"DAgger episode {episode_id!r} is missing expert labels")
+            occupied_ids.add(numeric_id)
+            train_episodes.append((episode_id, episode))
+
+    datasets = {
+        "train": WindowDataset(train_episodes, **window_settings),
+        **{
+            name: WindowDataset.from_split(base_dir, split[name], **window_settings)
+            for name in ("val", "test")
+        },
+    }
+    assert_window_splits_disjoint(datasets)
+    normalizer = Normalizer.fit(
+        datasets["train"],
+        std_floor=config["dataset"]["std_floor"],
+        data_version=_dataset_version(iteration),
+        split_file_sha256=compute_file_sha256(split_path),
+    )
+    for dataset in datasets.values():
+        dataset.with_normalizer(normalizer)
+    return datasets
+
+
+def make_dagger_dataloaders(
+    config: Config, iteration: int, *, data_root: str | Path | None = None
+) -> dict[str, DataLoader]:
+    """Wrap aggregated datasets for retraining with deterministic train shuffling."""
+    datasets = load_dagger_datasets(config, iteration, data_root=data_root)
+    dataset_config = config["dataset"]
+    batch_size = config.get("train", {}).get("batch_size", dataset_config["batch_size"])
+    generator = torch.Generator().manual_seed(dataset_config["loader_seed"])
+    return {
+        "train": DataLoader(
+            datasets["train"], batch_size=batch_size, shuffle=True, generator=generator
+        ),
+        "val": DataLoader(datasets["val"], batch_size=batch_size, shuffle=False),
+        "test": DataLoader(datasets["test"], batch_size=batch_size, shuffle=False),
+    }

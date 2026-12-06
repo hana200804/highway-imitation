@@ -1,0 +1,21 @@
+extends: model_transformer.yaml
+env:
+  config:
+    action:
+      type: ContinuousAction
+      longitudinal: true
+      lateral: true
+      dynamical: false
+    duration: 30
+    offroad_terminal: true
+dagger:
+  iterations: 3
+  beta0: 1.0
+  decay: 0.5
+  episodes_per_iteration: 24
+  seed_start: 1000  # Iterations 1 to 3 use [1000, 1072); v1 used [0, 264).
+  mixing_seed: 42
+train:
+  epochs: 40
+  patience: 8
+  batch_size: 128
