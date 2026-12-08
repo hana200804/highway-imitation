@@ -7,6 +7,13 @@ Dự án xây dựng chính sách lái xe **có điều kiện theo ngôn ngữ*
 
 ## Luồng xử lý
 
+![Sơ đồ từ dữ liệu chuyên gia IDM/MOBIL đến điều khiển vòng kín, đánh giá và phát hành](docs/figures/pipeline.png)
+
+*Quy trình học lái xe trên cao tốc.* [Tệp nguồn Excalidraw](docs/figures/pipeline.excalidraw)
+
+<details>
+<summary>Sơ đồ suy luận và điều khiển (Mermaid)</summary>
+
 ```mermaid
 flowchart LR
     Obs["5 khung trạng thái"] --> Norm["Hệ tọa độ xe chủ và chuẩn hóa"]
@@ -23,9 +30,7 @@ flowchart LR
     Env --> Obs
 ```
 
-![Sơ đồ luồng xử lý từ dữ liệu chuyên gia đến suy luận và điều khiển trong mô phỏng](docs/figures/pipeline.png)
-
-*Luồng dữ liệu, huấn luyện, điều khiển, đánh giá và phát hành của dự án.* [Tệp nguồn Excalidraw](docs/figures/pipeline.excalidraw)
+</details>
 
 ## Hợp đồng vào/ra
 
