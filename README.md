@@ -23,6 +23,10 @@ flowchart LR
     Env --> Obs
 ```
 
+![Sơ đồ luồng xử lý từ dữ liệu chuyên gia đến suy luận và điều khiển trong mô phỏng](docs/figures/pipeline.png)
+
+*Luồng dữ liệu, huấn luyện, điều khiển, đánh giá và phát hành của dự án.* [Tệp nguồn Excalidraw](docs/figures/pipeline.excalidraw)
+
 ## Hợp đồng vào/ra
 
 | Thành phần | Định dạng |
