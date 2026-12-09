@@ -30,6 +30,36 @@ def _merge_overrides(config: Config, overrides: Mapping[str, Any]) -> None:
             config[key] = deepcopy(value)
 
 
+def load_inherited_config(
+    path: str | Path,
+    overrides: Mapping[str, Any] | None = None,
+    *,
+    relative_fields: tuple[str, ...] = (),
+) -> Config:
+    """Resolve a YAML extends chain with nested overrides."""
+
+    def resolve_paths(settings: Config, directory: Path) -> None:
+        for field in relative_fields:
+            if settings.get(field) is not None:
+                settings[field] = str((directory / settings[field]).resolve())
+
+    seen = set()
+    path = Path(path).resolve()
+    settings_overrides = dict(overrides or {})
+    resolve_paths(settings_overrides, path.parent)
+    while path not in seen:
+        seen.add(path)
+        settings = load_config(path)
+        resolve_paths(settings, path.parent)
+        _merge_overrides(settings, settings_overrides)
+        base = settings.pop("extends", None)
+        if base is None:
+            return settings
+        path = (path.parent / base).resolve()
+        settings_overrides = settings
+    raise ValueError(f"Circular config inheritance at {path}")
+
+
 def resolve_data_root() -> Path:
     """Resolve HWIL_DATA_ROOT, falling back to ./data."""
     return Path(os.environ.get("HWIL_DATA_ROOT") or "data").expanduser().resolve()

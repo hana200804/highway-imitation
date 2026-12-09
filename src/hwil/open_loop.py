@@ -81,6 +81,7 @@ def held_out_loaders(
             prediction_steps=sequence["prediction_steps"],
             max_neighbors=config["data"]["neighbors"],
             normalizer=normalizer,
+            load_pixels=config.get("model", {}).get("type") == "pixels",
         )
         if tokenizer is not None:
             dataset = LanguageWindowDataset(

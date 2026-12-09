@@ -1,0 +1,4 @@
+extends: dataset_v1.yaml
+pixel_config: pixels.yaml
+data:
+  version: v1-pixels

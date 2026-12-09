@@ -14,10 +14,11 @@ from torch.optim import AdamW
 from torch.utils.data import DataLoader
 
 from hwil.config import Config, load_config, save_run_config
+from hwil.data import load_data_config
 from hwil.language import WordTokenizer
 from hwil.language_dataset import LanguageWindowDataset
 from hwil.metrics import ade, fde, l1_loss
-from hwil.models import CausalTransformerPolicy, MLPPolicy, build_model
+from hwil.models import WaypointPolicy, build_model
 from hwil.seeding import set_seed
 
 
@@ -27,17 +28,7 @@ class TargetNormalizer(Protocol):
 
 def load_training_config(path: str | Path, overrides: Mapping[str, Any] | None = None) -> Config:
     """Load model, dataset, and base settings with nested overrides."""
-    seen = set()
-    path = Path(path).resolve()
-    while path not in seen:
-        seen.add(path)
-        settings = load_config(path, overrides)
-        base = settings.pop("extends", None)
-        if base is None:
-            return settings
-        path = (path.parent / base).resolve()
-        overrides = settings
-    raise ValueError(f"Circular config inheritance at {path}")
+    return load_data_config(path, overrides)
 
 
 def _train_epoch(model: nn.Module, loader: DataLoader, optimizer: AdamW) -> float:
@@ -177,7 +168,7 @@ def train(
     return checkpoint_path
 
 
-def load_checkpoint(path: str | Path) -> tuple[MLPPolicy | CausalTransformerPolicy, Config]:
+def load_checkpoint(path: str | Path) -> tuple[WaypointPolicy, Config]:
     """Rebuild the policy in CPU evaluation mode and return it with the checkpoint payload."""
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     model = build_model(checkpoint["model_config"])

@@ -17,7 +17,7 @@ from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.envs.common.action import ContinuousAction
 from torch import Tensor, nn
 
-from hwil.config import Config, load_config
+from hwil.config import Config, load_inherited_config
 from hwil.controller import (
     ControlCommand,
     PurePursuitController,
@@ -32,6 +32,7 @@ from hwil.data import (
     load_data_config,
 )
 from hwil.dataset import Normalizer, build_history
+from hwil.pixels import build_pixel_history
 from hwil.safety import SafetyLayer, SafetyReason
 
 
@@ -47,7 +48,7 @@ class InstructionSource(Protocol):
 
 def load_eval_config(path: Path) -> Config:
     """Use collection settings for traffic and controller settings for learned actions."""
-    config = load_config(path)
+    config = load_inherited_config(path)
     data = load_data_config(path.parent / config["data_config"])
     control = load_controller_config(path.parent / config["controller_config"])
     traffic = config["evaluation"]["traffic"]
@@ -116,7 +117,14 @@ class LearnedDriver:
         self.model = model
         self.instruction_source = instruction_source
         self.normalizer = normalizer
-        self.history: deque[WorldFrame] = deque(maxlen=config["sequence"]["history_frames"])
+        self.history_frames = config["sequence"]["history_frames"]
+        self.history: deque[WorldFrame] = deque(maxlen=self.history_frames)
+        observation = config.get("env", {}).get("config", {}).get("observation", {})
+        self.pixel_history: deque[np.ndarray] | None = (
+            deque(maxlen=self.history_frames)
+            if observation.get("type") == "GrayscaleObservation"
+            else None
+        )
         self.neighbors = config["data"]["neighbors"]
         self.controller = PurePursuitController.from_config(config)
         self.safety = SafetyLayer.from_config(config)
@@ -128,17 +136,43 @@ class LearnedDriver:
         self.last_command: ControlCommand | None = None
         self.first_rejection_step: int | None = None
 
+    def _input_batch(
+        self, env: AbstractEnv, step: int, observation: np.ndarray | None
+    ) -> dict[str, Tensor] | None:
+        if self.pixel_history is None:
+            self.history.append(capture_world_frame(env, self.neighbors))
+            if len(self.history) < self.history_frames:
+                return None
+            return build_online_batch(self.history, self.normalizer)
+
+        # Collection starts after the first action, so the reset image is not in the history.
+        if step > 1:
+            if observation is None:
+                raise ValueError("Pixel evaluation requires the previous step's observation")
+            self.pixel_history.append(observation[-1].copy())
+        if len(self.pixel_history) < self.history_frames:
+            return None
+        frames = np.stack(self.pixel_history)
+        history = build_pixel_history(frames, t=len(frames) - 1, history_frames=self.history_frames)
+        return {"pixels": torch.from_numpy(history).unsqueeze(0)}
+
     @torch.inference_mode()
-    def act(self, env: AbstractEnv, step: int, *, trace: bool = False) -> np.ndarray:
+    def act(
+        self,
+        env: AbstractEnv,
+        step: int,
+        *,
+        observation: np.ndarray | None = None,
+        trace: bool = False,
+    ) -> np.ndarray:
         obs_timestamp = perf_counter()
-        self.history.append(capture_world_frame(env, self.neighbors))
+        batch = self._input_batch(env, step, observation)
         waypoints = None
-        if len(self.history) < self.history.maxlen:
+        if batch is None:
             self.warmup_steps += 1
             self.last_reason = "WARMUP"
             command = ControlCommand(0.0, 0.0)
         else:
-            batch = build_online_batch(self.history, self.normalizer)
             if self.instruction_source is not None:
                 self.instruction_source.before_predict(env, step, batch)
             started = perf_counter()
@@ -277,7 +311,7 @@ def evaluate_episode(
         if env.config["controlled_vehicles"] != 1 or env.config["duration"] <= 0:
             raise ValueError("Evaluation requires a single ego and a positive duration")
         horizon = ceil(env.config["duration"] * policy_hz)
-        wrapped.reset(seed=seed)
+        observation, _ = wrapped.reset(seed=seed)
         if prepare_env is not None:
             prepare_env(env)
         if driver is None:
@@ -293,11 +327,15 @@ def evaluate_episode(
         position, lane = ego.position.copy(), ego.lane_index
         for step in range(1, horizon + 1):
             callback = step_callback if trace_steps is None or step in trace_steps else None
-            action = idle if driver is None else driver.act(env, step, trace=callback is not None)
+            action = (
+                idle
+                if driver is None
+                else driver.act(env, step, observation=observation, trace=callback is not None)
+            )
             if hook is not None:
                 action = hook.action(env, action)
             pre_env = deepcopy(env) if callback is not None else None
-            _, _, terminated, truncated, _ = wrapped.step(action)
+            observation, _, terminated, truncated, _ = wrapped.step(action)
             if instruction_source is not None:
                 instruction_source.after_step(env)
             recorded = Step(

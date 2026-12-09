@@ -12,7 +12,9 @@ REPO_DIR = Path(__file__).resolve().parents[1]
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", required=True, type=Path, help="Path to a collection YAML file")
+    parser.add_argument(
+        "--config", required=True, type=Path, help="Collection YAML for kinematics or pixels"
+    )
     args = parser.parse_args()
 
     config = load_data_config(args.config)
