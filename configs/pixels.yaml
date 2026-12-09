@@ -1,0 +1,14 @@
+extends: base.yaml
+env:
+  config:
+    duration: 30
+    offroad_terminal: true
+    observation:
+      type: GrayscaleObservation
+      observation_shape: [160, 64]  # Width, height as required by HighwayEnv.
+      stack_size: 5
+      weights: [0.2989, 0.5870, 0.1140]
+      scaling: 1.5
+      centering_position: [0.3, 0.5]
+sequence:
+  history_frames: 5  # Same K as the kinematics policy.
