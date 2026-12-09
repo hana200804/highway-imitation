@@ -17,6 +17,8 @@ class EpisodeSplit(dict[str, list[EpisodeId]]):
 
     seed: int | None
     fractions: tuple[float, float, float] | None
+    preserve_splits_from: str | None
+    reference_split_sha256: str | None
 
     def __init__(
         self,
@@ -24,6 +26,8 @@ class EpisodeSplit(dict[str, list[EpisodeId]]):
         *,
         seed: int | None = None,
         fractions: tuple[float, float, float] | None = None,
+        preserve_splits_from: str | None = None,
+        reference_split_sha256: str | None = None,
     ) -> None:
         ordered: dict[str, list[EpisodeId]] = {}
         for name in SPLIT_NAMES:
@@ -35,9 +39,17 @@ class EpisodeSplit(dict[str, list[EpisodeId]]):
         super().__init__(ordered)
         self.seed = seed
         self.fractions = fractions
+        self.preserve_splits_from = preserve_splits_from
+        self.reference_split_sha256 = reference_split_sha256
 
     def copy(self) -> "EpisodeSplit":
-        return EpisodeSplit(self, seed=self.seed, fractions=self.fractions)
+        return EpisodeSplit(
+            self,
+            seed=self.seed,
+            fractions=self.fractions,
+            preserve_splits_from=self.preserve_splits_from,
+            reference_split_sha256=self.reference_split_sha256,
+        )
 
 
 def _normalize_episode_id(episode_id: object) -> EpisodeId:
@@ -218,14 +230,30 @@ def split_episodes(
     return result
 
 
+def _reference_fields(version: object, digest: object) -> dict[str, str]:
+    if version is None and digest is None:
+        return {}
+    if (
+        not isinstance(version, str)
+        or not version
+        or not isinstance(digest, str)
+        or len(digest) != 64
+        or any(character not in "0123456789abcdef" for character in digest)
+    ):
+        raise ValueError("Preserved split provenance requires a dataset version and SHA-256")
+    return {"preserve_splits_from": version, "reference_split_sha256": digest}
+
+
 def save_split(
     split: Mapping[str, Sequence[EpisodeId]],
     path: str | Path,
     *,
     seed: int | None = None,
     fractions: Sequence[float] | None = None,
+    preserve_splits_from: str | None = None,
+    reference_split_sha256: str | None = None,
 ) -> Path:
-    """Validate ``split`` and write it to ``path`` as JSON with ``seed`` and ``fractions``."""
+    """Validate and write a split with its settings and optional reference provenance."""
     assert_no_leakage(split)
 
     recorded_seed = getattr(split, "seed", None) if seed is None else seed
@@ -236,10 +264,19 @@ def save_split(
     recorded_fractions = (
         list(_validate_fractions(raw_fractions)) if raw_fractions is not None else None
     )
+    provenance = _reference_fields(
+        getattr(split, "preserve_splits_from", None)
+        if preserve_splits_from is None
+        else preserve_splits_from,
+        getattr(split, "reference_split_sha256", None)
+        if reference_split_sha256 is None
+        else reference_split_sha256,
+    )
 
     payload = {
         "seed": recorded_seed,
         "fractions": recorded_fractions,
+        **provenance,
         **{name: [_normalize_episode_id(ep_id) for ep_id in split[name]] for name in SPLIT_NAMES},
     }
 
@@ -268,7 +305,10 @@ def load_split(path: str | Path, *, dataset_dir: Path | None = None) -> EpisodeS
             raise ValueError(f"Expected JSON list for {name!r} in {path}")
         splits[name] = [_normalize_episode_id(item) for item in value]
 
-    result = EpisodeSplit(splits, seed=seed, fractions=fractions)
+    provenance = _reference_fields(
+        raw.get("preserve_splits_from"), raw.get("reference_split_sha256")
+    )
+    result = EpisodeSplit(splits, seed=seed, fractions=fractions, **provenance)
     if dataset_dir is None:
         assert_no_leakage(result)
     else:

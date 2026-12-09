@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+from copy import deepcopy
 from pathlib import Path
 
 import numpy as np
@@ -88,6 +89,8 @@ def test_train_and_evaluate_cli_on_four_episodes(tmp_path, model_name, version, 
             for name, entry in zip(("train", "val", "test"), episodes[:3], strict=True)
         }
         reference_path = save_split(reference_split, reference_dir / "splits" / "split.json")
+        reference_metadata = reference_dir / "metadata.json"
+        reference_metadata.write_text(json.dumps({"config": config}), encoding="utf-8")
         for entry in episodes[:3]:
             (reference_dir / entry["file"]).write_bytes((version_dir / entry["file"]).read_bytes())
     split_info = build_splits_and_normalizer(config, data_root=data_root)
@@ -159,6 +162,11 @@ def test_train_and_evaluate_cli_on_four_episodes(tmp_path, model_name, version, 
     assert reproduced == pytest.approx({k: result[k] for k in reproduced}, abs=0, rel=0)
 
     if expanded:
+        assert checkpoint["run_config"]["data"]["episodes"] == 1000
+        split = load_split(split_info["split_path"], dataset_dir=version_dir)
+        assert split.preserve_splits_from == "v1-pixels"
+        assert split.reference_split_sha256 == split_info["reference_split_sha256"]
+        assert split.reference_split_sha256 == compute_file_sha256(reference_path)
         paired = run(
             "eval_open_loop.py",
             "--checkpoint",
@@ -172,6 +180,26 @@ def test_train_and_evaluate_cli_on_four_episodes(tmp_path, model_name, version, 
             "test_ade_m": reproduced["test_ade_m"],
             "test_fde_m": reproduced["test_fde_m"],
         }
+        for field, value in (
+            ("observation_shape", [80, 64]),
+            ("scaling", 2.0),
+            ("centering_position", [0.5, 0.5]),
+        ):
+            altered = deepcopy(config)
+            altered["env"]["config"]["observation"][field] = value
+            reference_metadata.write_text(json.dumps({"config": altered}), encoding="utf-8")
+            with pytest.raises(ValueError, match="Reference test observation settings"):
+                score_checkpoint(checkpoint_path, data_root, test_data_version="v1-pixels")
+        altered = deepcopy(config)
+        altered["sequence"]["dt"] = 0.1
+        reference_metadata.write_text(json.dumps({"config": altered}), encoding="utf-8")
+        with pytest.raises(ValueError, match=r"Reference test sequence\.dt"):
+            score_checkpoint(checkpoint_path, data_root, test_data_version="v1-pixels")
+        reference_metadata.write_text(json.dumps({"config": config}), encoding="utf-8")
+
+        save_split(reference_split, reference_path, seed=43)
+        with pytest.raises(ValueError, match="Reference test split SHA-256"):
+            score_checkpoint(checkpoint_path, data_root, test_data_version="v1-pixels")
         leaked_split = {**reference_split, "train": [], "test": reference_split["train"]}
         save_split(leaked_split, reference_path)
         with pytest.raises(ValueError, match="must all be in the checkpoint's test split"):

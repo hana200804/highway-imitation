@@ -15,6 +15,7 @@ from hwil.dagger_run import DaggerRollout
 from hwil.data import WorldFrame, collect_episode, load_data_config
 from hwil.dataset import Normalizer, WindowDataset, compute_file_sha256
 from hwil.eval import build_online_batch, evaluate_episode, held_out_seeds
+from hwil.eval_report import write_report
 from hwil.models import build_model
 from scripts.eval_closed_loop import load_eval_config, run_evaluation
 
@@ -132,6 +133,41 @@ def test_closed_loop_one_seed_six_steps_per_policy_and_traffic(tmp_path, recorde
     table = [line for line in markdown.splitlines() if line.startswith("|")]
     assert {line.count("|") for line in table} == {10}
     assert (results_dir / "figures" / "closed_loop_v1.png").is_file()
+
+
+def test_pixel_closed_loop_reports_share_an_output_directory(tmp_path):
+    report_paths = set()
+    episode = {
+        "traffic": "normal",
+        "training_seed": 0,
+        "crashed": False,
+        "distance_m": 10.0,
+        "mean_speed_mps": 20.0,
+        "mean_abs_jerk_mps3": 0.0,
+        "off_road_steps": 0,
+        "steps_survived": 1,
+        "fallback_count": 0,
+        "rejections": 0,
+        "safety_checks": 1,
+    }
+    for policy in ("pixels", "pixels_speed"):
+        config = load_eval_config(CONFIGS / f"eval_closed_loop_{policy}.yaml")
+        write_report(
+            [{**episode, "policy": "expert", "training_seed": None}, {**episode, "policy": policy}],
+            tmp_path,
+            config,
+            "test",
+            1.0,
+        )
+        name = f"closed_loop_v1-pixels_expert-{policy}"
+        report_paths.update(
+            (
+                tmp_path / f"{name}.csv",
+                tmp_path / f"{name}.md",
+                tmp_path / "figures" / f"{name}.png",
+            )
+        )
+    assert set(path for path in tmp_path.rglob("*") if path.is_file()) == report_paths
 
 
 def test_dagger_hook_retains_each_anchor_without_changing_beta_zero_trajectory(

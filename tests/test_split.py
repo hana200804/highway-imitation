@@ -113,6 +113,8 @@ def test_save_and_load_split_round_trip_records_seed_and_fractions(tmp_path):
     assert loaded == split
     assert loaded.seed == 2026
     assert loaded.fractions == (0.7, 0.15, 0.15)
+    assert loaded.preserve_splits_from is None
+    assert loaded.reference_split_sha256 is None
 
     # Corrupted file on disk with leaked episode must fail on load.
     raw["test"].append(raw["train"][0])
@@ -127,6 +129,21 @@ def test_split_rejects_mixed_episode_aliases(tmp_path):
         save_split(leaked, tmp_path / "split.json")
     with pytest.raises(ValueError, match="unique"):
         split_episodes([0, "episode_000000"])
+
+
+def test_preserved_split_provenance_survives_copy_and_save(tmp_path):
+    split = split_episodes(range(10), seed=42)
+    path = tmp_path / "v2.json"
+    digest = "ab" * 32
+    save_split(split, path, preserve_splits_from="v1", reference_split_sha256=digest)
+    original = load_split(path)
+    copy_path = save_split(original.copy(), tmp_path / "v2-copy.json")
+
+    assert copy_path.read_bytes() == path.read_bytes()
+    assert original.preserve_splits_from == "v1"
+    assert original.reference_split_sha256 == digest
+    with pytest.raises(ValueError, match="Preserved split provenance"):
+        save_split(split, path, preserve_splits_from="v1")
 
 
 def test_load_split_rejects_different_ids_for_same_file(tmp_path):

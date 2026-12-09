@@ -8,7 +8,7 @@ from torch import Tensor, nn
 from torch.utils.data import DataLoader
 
 from hwil.config import Config
-from hwil.dataset import Normalizer, WindowDataset, compute_file_sha256
+from hwil.dataset import Normalizer, WindowDataset, compute_file_sha256, load_dataset_metadata
 from hwil.language import WordTokenizer
 from hwil.language_dataset import LanguageWindowDataset, load_language_artifacts
 from hwil.language_open_loop import score_language_split
@@ -123,6 +123,13 @@ def _score_reference_test(
 
     _, training_split, _ = _checkpoint_split(config, data_root, normalizer)
     reference_dir = data_root / "datasets" / version
+    reference_config = load_dataset_metadata(reference_dir).get("config", {})
+    observation = reference_config.get("env", {}).get("config", {}).get("observation")
+    if observation != config["env"]["config"]["observation"]:
+        raise ValueError("Reference test observation settings do not match the pixel checkpoint")
+    if reference_config.get("sequence", {}).get("dt") != config["sequence"]["dt"]:
+        raise ValueError("Reference test sequence.dt does not match the pixel checkpoint")
+
     reference_path = reference_dir / "splits" / "split.json"
     reference_test = load_split(reference_path, dataset_dir=reference_dir)["test"]
     held_out_ids = {parse_episode_int_id(episode) for episode in training_split["test"]}
@@ -130,13 +137,18 @@ def _score_reference_test(
         parse_episode_int_id(episode) in held_out_ids for episode in reference_test
     ):
         raise ValueError("Reference test episodes must all be in the checkpoint's test split")
+    reference_sha256 = compute_file_sha256(reference_path)
+    if version == training_split.preserve_splits_from and (
+        reference_sha256 != training_split.reference_split_sha256
+    ):
+        raise ValueError("Reference test split SHA-256 does not match preserved split provenance")
 
     dataset = _held_out_dataset(config, reference_dir, reference_test, normalizer)
     loader = DataLoader(dataset, batch_size=config["dataset"]["batch_size"])
     scores = evaluate_policy(model, loader, normalizer)
     return {
         "test_data_version": version,
-        "test_split_file_sha256": compute_file_sha256(reference_path),
+        "test_split_file_sha256": reference_sha256,
         **{f"test_{key}": scores[key] for key in ("ade_m", "fde_m")},
     }
 

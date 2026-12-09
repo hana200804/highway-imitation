@@ -1,4 +1,5 @@
 import csv
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,9 +10,30 @@ import hwil.train as trainer
 from hwil.config import load_config
 from hwil.metrics import ade, fde
 from hwil.models import build_model
+from scripts.train import main as train_cli
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 NORMALIZATION_STATS = {"target": {"mean": [6.0, -1.0], "std": [2.5, 4.0]}}
+
+
+@pytest.mark.parametrize("custom_runs", [False, True])
+def test_train_cli_rejects_an_existing_run_before_loading_data(tmp_path, monkeypatch, custom_runs):
+    root = tmp_path / "data"
+    monkeypatch.setenv("HWIL_DATA_ROOT", str(root))
+    runs = tmp_path / "custom" if custom_runs else root / "runs"
+    run = runs / "pixels" / "seed0"
+    run.mkdir(parents=True)
+    checkpoint = run / "best.pt"
+    checkpoint.write_bytes(b"existing checkpoint")
+    args = ["train.py", "--config", str(CONFIGS / "model_pixels.yaml"), "--seed", "0"]
+    if custom_runs:
+        args.extend(("--runs-dir", str(runs)))
+    monkeypatch.setattr(sys, "argv", args)
+
+    with pytest.raises(FileExistsError, match="Training run already exists"):
+        train_cli()
+
+    assert checkpoint.read_bytes() == b"existing checkpoint"
 
 
 class AffineNormalizer:

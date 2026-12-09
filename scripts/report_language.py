@@ -1,10 +1,11 @@
-"""Summarize the saved v1 open-loop and closed-loop instruction measurements."""
+"""Summarize saved open-loop and closed-loop instruction measurements."""
 
 import argparse
 import csv
 import json
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
+from math import comb
 from pathlib import Path
 from statistics import mean, stdev
 
@@ -109,7 +110,45 @@ def summarize_closed(rows: list[Config], config: Config) -> list[Config]:
     return output
 
 
-def plot(open_rows: list[Config], closed_rows: list[Config], output: Path) -> None:
+def mcnemar_maneuvers(rows: list[Config]) -> list[Config]:
+    """Compare accepted maneuver responses paired by environment seed."""
+    outcomes = {mode: {} for mode in ("correct", "random", "empty")}
+    for row in rows:
+        mode = row["mode"]
+        if (
+            mode in outcomes
+            and row["requested_instruction"] in LABELS[1:]
+            and row["instruction_accepted"] == "True"
+        ):
+            outcomes[mode][int(row["seed"])] = row["followed"] == "True"
+
+    comparisons = []
+    correct = outcomes["correct"]
+    for mode in ("random", "empty"):
+        alternative = outcomes[mode]
+        if correct.keys() != alternative.keys():
+            raise ValueError(f"Accepted maneuver seeds differ between correct and {mode}")
+        correct_only = sum(correct[seed] and not alternative[seed] for seed in correct)
+        alternative_only = sum(alternative[seed] and not correct[seed] for seed in correct)
+        discordant = correct_only + alternative_only
+        tail = sum(comb(discordant, k) for k in range(min(correct_only, alternative_only) + 1))
+        comparisons.append(
+            {
+                "scope": "mcnemar",
+                "mode": mode,
+                "label": "maneuvers",
+                "count": len(correct),
+                "correct_only": correct_only,
+                "alternative_only": alternative_only,
+                "p_value": min(1.0, 2 * tail / 2**discordant) if correct else None,
+            }
+        )
+    return comparisons
+
+
+def plot(
+    open_rows: list[Config], closed_rows: list[Config], output: Path, mode_names: dict[str, str]
+) -> None:
     import matplotlib
 
     matplotlib.use("Agg")
@@ -123,12 +162,12 @@ def plot(open_rows: list[Config], closed_rows: list[Config], output: Path) -> No
         values = {row["label"]: row for row in plotted if row["mode"] == mode}
         axes[0].bar(
             x,
-            [values[label]["ade_m_mean"] for label in LABELS],
-            yerr=[values[label]["ade_m_std"] for label in LABELS],
+            [values.get(label, {}).get("ade_m_mean", float("nan")) for label in LABELS],
+            yerr=[values.get(label, {}).get("ade_m_std", float("nan")) for label in LABELS],
             width=0.19,
             color=color,
             capsize=2,
-            label=MODES[mode],
+            label=mode_names[mode],
         )
         values = {
             row["label"]: row
@@ -218,6 +257,19 @@ def write_report(
     snapshot, episodes, probe_rows, closed_note = closed_measurements(closed_run, closed_tail)
     config = snapshot["config"]
     closed = config["closed_loop"]
+    version = config["data"]["version"]
+    artifact = f"language_{version}"
+    model = config.get("model_type", "transformer")
+    model_name, baseline = (
+        ("Pixel CNN có tốc độ ego", "CNN có tốc độ ego (EXP-23)")
+        if model == "pixels_speed"
+        else ("Transformer", "Transformer Phase 4")
+    )
+    mode_names = {**MODES, "no_language": baseline}
+    guide = "language.md"
+    if model == "pixels_speed":
+        mode_names["empty"] = "Lệnh rỗng"
+        guide = "colab-phase10.md#exp-24--điều-kiện-hóa-policy-ảnh-bằng-chỉ-dẫn"
     open_config = open_snapshot["config"]
     if (
         config["split_sha256"] != open_config["split_sha256"]
@@ -238,6 +290,7 @@ def write_report(
     ]
     open_rows = summarize_open(read_rows(open_run / "open_loop.csv"), open_config["training_seeds"])
     closed_rows = summarize_closed(episodes, config)
+    paired = mcnemar_maneuvers(episodes)
     probes = [
         {
             "scope": "rejection_probe",
@@ -248,10 +301,10 @@ def write_report(
         }
         for row in probe_rows
     ]
-    rows = training_rows + open_rows + closed_rows + probes
+    rows = training_rows + open_rows + closed_rows + paired + probes
     fields = list(dict.fromkeys(key for row in rows for key in row))
     output.mkdir(parents=True, exist_ok=True)
-    with (output / "language_v1.csv").open("w", encoding="utf-8", newline="") as stream:
+    with (output / f"{artifact}.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
@@ -259,10 +312,10 @@ def write_report(
     open_time = float((open_run / "wall_clock_seconds.txt").read_text())
     open_commit = open_snapshot["git"]["commit"][:7]
     lines = [
-        "# Đánh giá Transformer có điều kiện ngôn ngữ trên v1",
+        f"# Đánh giá {model_name} có điều kiện ngôn ngữ trên {version}",
         "",
-        "Huấn luyện Behavior Cloning trên dữ liệu chuyên gia v1 với ba seed `0`, `1`, `2`. "
-        "Đối chứng dùng checkpoint Transformer Phase 4 cùng seed và cùng thống kê chuẩn hóa. "
+        f"Huấn luyện Behavior Cloning trên dữ liệu chuyên gia {version} với ba seed `0`, `1`, `2`. "
+        f"Đối chứng dùng checkpoint {baseline} cùng seed và cùng thống kê chuẩn hóa. "
         "Tất cả kết quả trong bảng đều từ mô phỏng.",
         "",
         f"Open-loop dùng commit `{open_commit}` và mất {open_time:.2f} s. {closed_note}",
@@ -293,7 +346,7 @@ def write_report(
     for row in open_rows:
         if row["split"] == "test":
             lines.append(
-                f"| {MODES[row['mode']]} | `{row['label']}` | {row['count']} | "
+                f"| {mode_names[row['mode']]} | `{row['label']}` | {row['count']} | "
                 f"{row['ade_m_mean']:.4f} ± {row['ade_m_std']:.4f} | "
                 f"{row['fde_m_mean']:.4f} ± {row['fde_m_std']:.4f} |"
             )
@@ -305,7 +358,7 @@ def write_report(
             "",
             "## Closed-loop",
             "",
-            f"{len(episodes)} episode tại mật độ v1, ghép theo seed môi trường `{start}`–`{end}` "
+            f"{len(episodes)} episode ở mật độ `normal`, ghép theo seed `{start}`–`{end}` "
             f"và dùng checkpoint seed `{closed['checkpoint_seed']}`. Mỗi episode dài tối đa "
             f"{closed['duration_s']:g} s. Lệnh đến ở lần suy luận đầu, sau khi đủ lịch sử. "
             f"Cửa sổ phản hồi dài {response_s:g} s và ngưỡng thay đổi tốc độ là "
@@ -323,13 +376,28 @@ def write_report(
                 for key in ("following_pct", "collision_pct")
             ]
             lines.append(
-                f"| {MODES[row['mode']]} | `{row['label']}` | {row['count']} | "
+                f"| {mode_names[row['mode']]} | `{row['label']}` | {row['count']} | "
                 f"{row['followed']}/{row['accepted']} | {pct[0]} | {pct[1]} |"
             )
     lines.extend(["", "| Chế độ | Từ chối | Episode chưa phát lệnh |", "|---|---:|---:|"])
     for row in closed_rows:
         if row["scope"] == "closed_loop" and row["label"] == "all":
-            lines.append(f"| {MODES[row['mode']]} | {row['rejected']} | {row['unissued']} |")
+            lines.append(f"| {mode_names[row['mode']]} | {row['rejected']} | {row['unissued']} |")
+    lines.extend(
+        [
+            "",
+            "Kiểm định McNemar chính xác hai phía trên các cặp thao tác hợp lệ.",
+            "",
+            "| So lệnh đúng với | Số cặp | Chỉ lệnh đúng đạt | Chỉ đối chứng đạt | p |",
+            "|---|---:|---:|---:|---:|",
+        ]
+    )
+    for row in paired:
+        p = f"{row['p_value']:.4g}" if row["p_value"] is not None else "—"
+        lines.append(
+            f"| {mode_names[row['mode']]} | {row['count']} | "
+            f"{row['correct_only']} | {row['alternative_only']} | {p} |"
+        )
     lines.extend(
         [
             "",
@@ -344,14 +412,14 @@ def write_report(
     lines.extend(
         [
             "",
-            "[CSV đầy đủ](language_v1.csv) · [Cách chạy lại](../docs/language.md)",
+            f"[CSV đầy đủ]({artifact}.csv) · [Cách chạy lại](../docs/{guide})",
             "",
-            "![ADE theo lớp và tỷ lệ tuân thủ trong mô phỏng](figures/language_v1.png)",
+            f"![ADE theo lớp và tỷ lệ tuân thủ trong mô phỏng](figures/{artifact}.png)",
             "",
         ]
     )
-    (output / "language_v1.md").write_text("\n".join(lines), encoding="utf-8", newline="\n")
-    plot(open_rows, closed_rows, output / "figures" / "language_v1.png")
+    (output / f"{artifact}.md").write_text("\n".join(lines), encoding="utf-8", newline="\n")
+    plot(open_rows, closed_rows, output / "figures" / f"{artifact}.png", mode_names)
 
 
 def main() -> None:

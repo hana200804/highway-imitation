@@ -1,0 +1,5 @@
+extends: model_pixels_speed_v2.yaml
+model:
+  language: true
+language:
+  class_sampling_power: 0.5

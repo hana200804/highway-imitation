@@ -33,7 +33,7 @@ from hwil.data import (
 )
 from hwil.dataset import Normalizer, build_history
 from hwil.models import PixelPolicy
-from hwil.pixels import build_pixel_history
+from hwil.pixels import build_pixel_history, latest_pixel_frame
 from hwil.safety import SafetyLayer, SafetyReason
 
 
@@ -150,7 +150,7 @@ class LearnedDriver:
         if step > 1:
             if observation is None:
                 raise ValueError("Pixel evaluation requires the previous step's observation")
-            self.pixel_history.append(observation[-1].copy())
+            self.pixel_history.append(latest_pixel_frame(observation))
         if len(self.pixel_history) < self.history_frames:
             return None
         frames = np.stack(self.pixel_history)

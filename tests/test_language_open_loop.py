@@ -9,6 +9,7 @@ from hwil.config import load_config
 from hwil.language import Instruction, WordTokenizer
 from hwil.language_dataset import LanguageWindowDataset
 from hwil.language_open_loop import OpenLoopInstructions, score_language_split
+from scripts.report_language import mcnemar_maneuvers
 
 CONFIG = load_config(Path(__file__).resolve().parents[1] / "configs" / "language.yaml")
 
@@ -63,3 +64,26 @@ def test_open_loop_uses_original_class_and_same_held_out_rows_in_all_modes(tmp_p
         assert result["KEEP_LANE"] == {"count": 1, "ade_m": 1.0, "fde_m": 2.0}
         assert result["SPEED_UP"] == {"count": 2, "ade_m": 3.0, "fde_m": 6.0}
         assert result["maneuvers"] == result["SPEED_UP"]
+
+
+def test_mcnemar_compares_only_accepted_paired_maneuvers():
+    rows = []
+    for mode, follows in (
+        ("correct", (True, True, False)),
+        ("random", (False, True, True)),
+        ("empty", (False, False, False)),
+    ):
+        for seed, followed in enumerate((*follows, True, True)):
+            rows.append(
+                {
+                    "mode": mode,
+                    "seed": str(seed),
+                    "requested_instruction": "KEEP_LANE" if seed == 3 else "SPEED_UP",
+                    "instruction_accepted": str(seed != 4),
+                    "followed": str(followed),
+                }
+            )
+    random, empty = mcnemar_maneuvers(rows)
+    assert random["count"] == empty["count"] == 3
+    assert (random["correct_only"], random["alternative_only"], random["p_value"]) == (1, 1, 1.0)
+    assert (empty["correct_only"], empty["alternative_only"], empty["p_value"]) == (2, 0, 0.5)

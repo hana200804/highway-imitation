@@ -1,0 +1,4 @@
+extends: eval_closed_loop_pixels_v2.yaml
+evaluation:
+  policies: [expert, pixels_speed]
+  runs_subdir: phase10-speed-v2

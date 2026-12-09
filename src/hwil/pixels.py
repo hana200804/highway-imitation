@@ -27,6 +27,14 @@ def load_pixel_config(path: str | Path) -> Config:
     return config
 
 
+def latest_pixel_frame(observation: np.ndarray) -> np.ndarray:
+    """Copy the newest rendered frame and reject constant images from a failed renderer."""
+    frame = observation[-1]
+    if frame.size == 0 or np.ptp(frame) == 0:
+        raise ValueError("Empty or constant grayscale frame. Check SDL_VIDEODRIVER and rendering.")
+    return frame.copy()
+
+
 def build_pixel_history(frames: np.ndarray, *, t: int, history_frames: int) -> np.ndarray:
     """Select oldest-to-newest uint8 frames through t from one episode in (T, W, H) order."""
     if frames.ndim != 3 or frames.dtype != np.uint8:
