@@ -150,7 +150,7 @@ class CausalTransformerPolicy(nn.Module):
 
 
 class PixelPolicy(nn.Module):
-    """Predict ego-frame waypoints from grayscale histories and optional current ego speed."""
+    """Predict waypoints from grayscale history with optional speed and instruction inputs."""
 
     def __init__(
         self,
@@ -159,6 +159,9 @@ class PixelPolicy(nn.Module):
         prediction_steps: int,
         d_model: int,
         use_ego_speed: bool = False,
+        language: bool = False,
+        instruction_vocab_size: int | None = None,
+        instruction_max_length: int | None = None,
     ) -> None:
         super().__init__()
         self.prediction_steps = prediction_steps
@@ -170,6 +173,18 @@ class PixelPolicy(nn.Module):
         if self.use_ego_speed:
             self.register_buffer("ego_speed_mean", torch.tensor(0.0))
             self.register_buffer("ego_speed_std", torch.tensor(1.0))
+        self.instruction_embedding = None
+        if language:
+            if not instruction_vocab_size or not instruction_max_length:
+                raise ValueError("Language conditioning requires tokenizer dimensions")
+            self.instruction_embedding = nn.Embedding(
+                instruction_vocab_size, d_model, padding_idx=WordTokenizer.PAD_ID
+            )
+            self.instruction_max_length = instruction_max_length
+            self.instruction_fusion = nn.Sequential(
+                nn.Linear(self.waypoint_head.in_features + d_model, self.waypoint_head.in_features),
+                nn.ReLU(),
+            )
 
     def fit_ego_speed_normalizer(self, train_speeds: Tensor, *, std_floor: float) -> None:
         """Fit persistent scalar statistics on the training window anchors."""
@@ -191,6 +206,15 @@ class PixelPolicy(nn.Module):
                 raise ValueError("PixelPolicy requires current ego_speed with shape (B, 1)")
             normalized = (speed.to(embedding) - self.ego_speed_mean) / self.ego_speed_std
             embedding = torch.cat((embedding, normalized), dim=-1)
+        if self.instruction_embedding is not None:
+            tokens = batch["instr_tokens"]
+            mask = batch["instr_mask"]
+            instruction_shape = (len(frames), self.instruction_max_length)
+            if tokens.shape != instruction_shape or mask.shape != instruction_shape:
+                raise ValueError("Instruction shape must match the image batch and tokenizer")
+            words = self.instruction_embedding(tokens).masked_fill(~mask[..., None], 0.0)
+            instruction = words.sum(dim=1) / mask.sum(dim=1, keepdim=True).clamp_min(1)
+            embedding = self.instruction_fusion(torch.cat((embedding, instruction), dim=-1))
         predictions = self.waypoint_head(embedding)
         return predictions.unflatten(-1, (self.prediction_steps, _WAYPOINT_COORDINATES))
 

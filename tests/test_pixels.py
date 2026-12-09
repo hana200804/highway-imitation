@@ -7,9 +7,12 @@ import pytest
 import torch
 from highway_env.envs.common.observation import GrayscaleObservation
 
+from hwil.config import load_config
 from hwil.data import collect_episode, load_data_config
 from hwil.dataset import Normalizer, WindowDataset, build_window
 from hwil.eval import LearnedDriver, evaluate_episode, load_eval_config
+from hwil.language import Instruction, WordTokenizer
+from hwil.language_dataset import LanguageWindowDataset
 from hwil.models import PixelPolicy, build_model
 from hwil.models_pixels import PixelHistoryEncoder
 from hwil.pixels import build_pixel_history, load_pixel_config
@@ -205,6 +208,73 @@ def test_online_speed_input_is_aligned_with_latest_post_step_image():
     assert batch["ego_speed"].shape == (1, 1)
     for key in ("pixels", "ego_speed"):
         torch.testing.assert_close(batch[key][0], offline[key])
+
+
+@torch.inference_mode()
+def test_pixel_language_fusion_uses_causal_windows_and_unmasked_tokens(tmp_path):
+    config = load_training_config(CONFIGS / "model_pixels_speed_language.yaml")
+    annotations = load_config(CONFIGS / "language.yaml")
+    pool = annotations["paraphrases"]["held_out"]
+    tokenizer = WordTokenizer.fit(annotations["paraphrases"]["train"], **annotations["tokenizer"])
+    config["model"].update(
+        instruction_vocab_size=tokenizer.vocab_size, instruction_max_length=tokenizer.max_length
+    )
+    episode = _synthetic_episode()
+    episode["pixels"] = np.arange(18 * 8 * 4, dtype=np.uint8).reshape(18, 8, 4)
+    windows = WindowDataset([episode], include_ego_speed=True)
+    path = tmp_path / "test.npz"
+    np.savez(
+        path,
+        episode_id=windows.raw_windows.episode_id,
+        t=windows.raw_windows.t,
+        instruction=[Instruction.SPEED_UP] * len(windows),
+        text=[pool[Instruction.SPEED_UP][0]] * len(windows),
+    )
+    dataset = LanguageWindowDataset(windows, path, tokenizer, annotations, split="test", seed=0)
+    sample = dataset[0]
+    keys = ("pixels", "ego_speed", "instr_tokens", "instr_mask")
+    batch = {key: sample[key][None, ...] for key in keys}
+    poisoned = {key: value.copy() for key, value in episode.items()}
+    t = int(windows.raw_windows.t[0])
+    poisoned["pixels"][t + 1 :] = 255
+    poisoned["ego"][t + 1 :, 3] = 999
+    future_windows = WindowDataset([poisoned], include_ego_speed=True)
+    future_sample = LanguageWindowDataset(
+        future_windows, path, tokenizer, annotations, split="test", seed=0
+    )[0]
+    for key in keys:
+        torch.testing.assert_close(sample[key], future_sample[key])
+
+    model = build_model(config)
+    # Route the masked mean of one embedding coordinate to all waypoints.
+    token_id = int(sample["instr_tokens"][sample["instr_mask"]][0])
+    model.instruction_embedding.weight.zero_()
+    model.instruction_embedding.weight[token_id, 0] = 2.0
+    fusion = model.instruction_fusion[0]
+    fusion.weight.zero_()
+    fusion.bias.zero_()
+    fusion.weight[0, -config["model"]["d_model"]] = 1.0
+    model.waypoint_head.weight.zero_()
+    model.waypoint_head.weight[:, 0] = 1.0
+    model.waypoint_head.bias.zero_()
+    output = model(batch)
+    assert output.shape == (1, 10, 2)
+    assert (output > 0).all()
+    padded = {
+        **batch,
+        "instr_tokens": batch["instr_tokens"].masked_fill(~batch["instr_mask"], token_id),
+    }
+    torch.testing.assert_close(model(padded), output)
+    other_id = (token_id + 1) % tokenizer.vocab_size
+    other = {**batch, "instr_tokens": torch.full_like(batch["instr_tokens"], other_id)}
+    torch.testing.assert_close(model(other), torch.zeros_like(output))
+    empty = {**batch, "instr_mask": torch.zeros_like(batch["instr_mask"])}
+    torch.testing.assert_close(model(empty), torch.zeros_like(output))
+
+    for name in ("model_pixels.yaml", "model_pixels_speed.yaml"):
+        default = build_model(load_training_config(CONFIGS / name))
+        assert not any(key.startswith("instruction_") for key in default.state_dict())
+        torch.testing.assert_close(default(batch), default({key: batch[key] for key in keys[:2]}))
 
 
 @pytest.mark.smoke

@@ -101,10 +101,11 @@ def train(
     model = build_model(config)
     dataset = train_loader.dataset
     if isinstance(model, PixelPolicy) and model.use_ego_speed:
-        if not isinstance(dataset, WindowDataset) or dataset.ego_speeds is None:
+        windows = dataset.windows if isinstance(dataset, LanguageWindowDataset) else dataset
+        if not isinstance(windows, WindowDataset) or windows.ego_speeds is None:
             raise ValueError("Speed-conditioned training requires ego speed in each train window")
         model.fit_ego_speed_normalizer(
-            dataset.ego_speeds, std_floor=normalization_stats["std_floor"]
+            windows.ego_speeds, std_floor=normalization_stats["std_floor"]
         )
     optimizer = AdamW(
         model.parameters(),

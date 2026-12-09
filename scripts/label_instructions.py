@@ -11,7 +11,7 @@ from time import perf_counter
 
 import numpy as np
 
-from hwil.config import Config, load_config, resolve_data_root, save_run_config
+from hwil.config import Config, load_inherited_config, resolve_data_root, save_run_config
 from hwil.dataset import (
     compute_file_sha256,
     load_dataset_config,
@@ -46,7 +46,7 @@ def label_split(
     counts: Counter[Instruction] = Counter()
     for episode_id in episode_ids:
         numeric_id = parse_episode_int_id(episode_id)
-        episode = load_episode_npz(episode_file(dataset_dir, episode_id))
+        episode = load_episode_npz(episode_file(dataset_dir, episode_id), load_pixels=False)
         lanes = episode["ego_lane_index"]
         speeds = episode["ego"][:, 3]
         indices, _, future = verified_window_indices(len(speeds), history_frames, prediction_steps)
@@ -75,6 +75,7 @@ def distribution_markdown(
     history_frames: int,
     prediction_steps: int,
     split_sha256: str,
+    config_path: Path,
 ) -> str:
     totals = [distributions[name].total() for name in SPLIT_NAMES]
     rows = []
@@ -109,18 +110,19 @@ def distribution_markdown(
             "Tạo lại bảng từ thư mục gốc của dự án sau khi đặt `HWIL_DATA_ROOT`.",
             "",
             "```sh",
-            ".venv/bin/python scripts/label_instructions.py --config configs/language.yaml",
+            f".venv/bin/python scripts/label_instructions.py --config {config_path.as_posix()}",
             "```",
             "",
         ]
     )
 
 
-def label_dataset(config_path: Path, data_root: Path, report_path: Path) -> Config:
+def label_dataset(config_path: Path, data_root: Path, report_path: Path | None = None) -> Config:
     started = perf_counter()
-    config = load_config(config_path)
+    config = load_inherited_config(config_path)
     dataset_config = load_dataset_config(config_path.parent / config["dataset_config"])
     version = dataset_config["data"]["version"]
+    report_path = report_path or REPO_ROOT / "results" / f"language_{version}_labels.md"
     history = dataset_config["sequence"]["history_frames"]
     horizon = dataset_config["sequence"]["prediction_steps"]
     thresholds = LabelThresholds(**config["labelling"])
@@ -166,7 +168,7 @@ def label_dataset(config_path: Path, data_root: Path, report_path: Path) -> Conf
 
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(
-        distribution_markdown(distributions, version, history, horizon, split_sha256),
+        distribution_markdown(distributions, version, history, horizon, split_sha256, config_path),
         encoding="utf-8",
     )
     return {
@@ -185,9 +187,9 @@ def label_dataset(config_path: Path, data_root: Path, report_path: Path) -> Conf
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path, help="Path to language YAML config")
+    parser.add_argument("--report-path", type=Path, help="Write the label distribution here")
     args = parser.parse_args()
-    report_path = REPO_ROOT / "results" / "language_v1_labels.md"
-    print(json.dumps(label_dataset(args.config, resolve_data_root(), report_path), indent=2))
+    print(json.dumps(label_dataset(args.config, resolve_data_root(), args.report_path), indent=2))
 
 
 if __name__ == "__main__":
