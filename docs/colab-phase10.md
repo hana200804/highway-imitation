@@ -206,3 +206,98 @@ Tổng dự trù khoảng 2 giờ 10 phút, cộng chia tập và open-loop. Th�
 episode được giữ, epoch dừng sớm và độ dài rollout. Chạy xong từng bước trước khi bắt đầu
 bước tiếp theo để ba lượt train, mỗi lượt hai luồng, dùng riêng phần CPU của pha huấn luyện.
 [Số đo EXP-20](../results/pixels_v1.md)
+
+## Khôi phục dữ liệu và lưu tiến độ trên Drive
+
+Gắn Drive bằng `drive.mount('/content/drive')` từ một ô Python. Trên phiên Colab CPU mới,
+cài `.venv` theo ba lệnh đầu của phần cài đặt ở trên. Từ thư mục checkout, chạy khối sau
+trong một ô `%%bash` để tạo các hàm dùng chung và khôi phục bản sao. Cần có cả hai bộ NPZ,
+split và thống kê chuẩn hóa của `v1-pixels` và `v2-pixels` trong bản sao Drive.
+
+```bash
+set -euo pipefail
+cat > /content/hwil-phase10-env.sh <<'BASH'
+export HWIL_DATA_ROOT=/content/hwil-phase10 SDL_VIDEODRIVER=offscreen MPLBACKEND=Agg
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+backup=/content/drive/MyDrive/hwil-phase10-backup/hwil-phase10
+test -d "$backup/datasets/v2-pixels"
+mkdir -p "$HWIL_DATA_ROOT"
+
+sync_to_drive() {
+  flock /content/hwil-phase10-rsync.lock rsync -rt --omit-dir-times \
+    --exclude='*.tmp' --exclude='tmp*/' "$HWIL_DATA_ROOT/" "$backup/"
+}
+
+start_drive_sync() {
+  (while sleep 300; do sync_to_drive || echo 'Drive sync will retry' >&2; done) &
+  drive_sync_pid=$!
+  trap 'status=$?; kill "$drive_sync_pid" 2>/dev/null || true; wait "$drive_sync_pid" 2>/dev/null || true; sync_to_drive || exit 1; exit "$status"' EXIT
+}
+
+train_three_seeds() {
+  local config=$1 runs=$2 name=$3 seed run pid status=0
+  local -a pids=()
+  for seed in 0 1 2; do
+    run="$runs/$name/seed${seed}"
+    if [[ -s "$run/final_metrics.json" && -s "$run/best.pt" ]]; then
+      continue
+    fi
+    if [[ -d "$run" ]]; then
+      mkdir -p "$HWIL_DATA_ROOT/interrupted"
+      mv "$run" "$(mktemp -d "$HWIL_DATA_ROOT/interrupted/${name}-seed${seed}.XXXXXX")/"
+    fi
+    .venv/bin/python scripts/train.py --config "$config" --seed "$seed" --runs-dir "$runs" &
+    pids+=("$!")
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid" || status=1
+  done
+  return "$status"
+}
+BASH
+source /content/hwil-phase10-env.sh
+rsync -rt --omit-dir-times "$backup/" "$HWIL_DATA_ROOT/"
+for version in v1-pixels v2-pixels; do
+  test -s "$HWIL_DATA_ROOT/datasets/$version/metadata.json"
+  test -s "$HWIL_DATA_ROOT/datasets/$version/splits/split.json"
+  test -s "$HWIL_DATA_ROOT/datasets/$version/splits/normalizer.json"
+done
+```
+
+Giữ ô chạy thí nghiệm hoạt động. Trong khi ô chạy, bản sao đồng bộ mỗi 5 phút và thêm một
+lần khi ô kết thúc. Nếu Colab thu hồi runtime, chạy lại phần khôi phục. Hàm train bỏ qua seed
+đã có cả `best.pt` và `final_metrics.json`, lưu thư mục seed dở dang rồi huấn luyện lại seed
+đó từ đầu. Open-loop và closed-loop có thể chạy lại từ checkpoint đã khôi phục.
+
+## EXP-23 — Kết hợp tốc độ ego và dữ liệu v2
+
+Chạy trong một ô `%%bash` từ cùng checkout. EXP-23 dùng cùng đầu vào và siêu tham số với
+EXP-21, trên split `v2-pixels` từ EXP-22. Dùng checkpoint v2 chấm cả test v2 và 39 episode
+test `v1-pixels`. Đạt tiêu chí nếu ADE test v1 trung bình qua ba seed nhỏ hơn **0,1332 m**
+của Transformer Phase 4. [Mốc Phase 4](../results/open_loop_v1.md)
+
+```bash
+set -euo pipefail
+source /content/hwil-phase10-env.sh
+start_drive_sync
+runs="$HWIL_DATA_ROOT/runs/phase10-speed-v2"
+time train_three_seeds configs/model_pixels_speed_v2.yaml "$runs" pixels_speed
+
+for seed in 0 1 2; do
+  run="$runs/pixels_speed/seed${seed}"
+  .venv/bin/python scripts/eval_open_loop.py --checkpoint "$run/best.pt" \
+    | tee "$run/open_loop.json.tmp"
+  mv "$run/open_loop.json.tmp" "$run/open_loop.json"
+  .venv/bin/python scripts/eval_open_loop.py --checkpoint "$run/best.pt" \
+    --test-data-version v1-pixels | tee "$run/open_loop_v1_test.json.tmp"
+  mv "$run/open_loop_v1_test.json.tmp" "$run/open_loop_v1_test.json"
+done
+
+.venv/bin/python scripts/eval_closed_loop.py --config configs/eval_closed_loop_pixels_speed_v2.yaml \
+  --results-dir "$HWIL_DATA_ROOT/eval/phase10-speed-v2-summary"
+```
+
+Dự trù khoảng 2 giờ trên Colab CPU High-RAM 8 vCPU, gồm 90–100 phút train ba seed song song,
+2–4 phút open-loop và 22–28 phút closed-loop. Mốc tham chiếu là 5.566 s huấn luyện EXP-22
+cùng tập v2 và 1.309 s closed-loop EXP-21 cùng kiến trúc. Thời gian train thay đổi theo epoch
+dừng sớm. Các lệnh trên dùng bản sao dữ liệu đã có.
