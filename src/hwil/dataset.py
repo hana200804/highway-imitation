@@ -12,9 +12,10 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from hwil.config import Config, load_config, resolve_data_root
+from hwil.config import Config, resolve_data_root
 from hwil.data import load_data_config
 from hwil.language_dataset import LanguageWindowDataset, load_language_artifacts
+from hwil.pixels import build_pixel_history
 from hwil.split import (
     SPLIT_NAMES,
     EpisodeId,
@@ -34,12 +35,8 @@ EXPERT_FUTURE_FIELDS = frozenset({"expert_future", "expert_future_valid"})
 
 
 def load_dataset_config(path: str | Path) -> Config:
-    """Load a dataset YAML config, delegating ``extends`` resolution to ``hwil.data``."""
-    config_path = Path(path)
-    raw = load_config(config_path)
-    if "extends" in raw:
-        return load_data_config(config_path)
-    return raw
+    """Resolve the dataset YAML config."""
+    return load_data_config(path)
 
 
 def compute_file_sha256(path: str | Path) -> str:
@@ -64,10 +61,10 @@ def kept_episode_entries(metadata: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [entry for entry in entries if entry.get("file") is not None]
 
 
-def load_episode_npz(path: str | Path) -> dict[str, np.ndarray]:
-    """Load all arrays from a compressed episode ``.npz`` archive."""
+def load_episode_npz(path: str | Path, *, load_pixels: bool = True) -> dict[str, np.ndarray]:
+    """Load episode arrays, optionally skipping pixel decompression."""
     with np.load(Path(path), allow_pickle=False) as archive:
-        return {key: archive[key] for key in archive.files}
+        return {key: archive[key] for key in archive.files if load_pixels or key != "pixels"}
 
 
 def assert_no_temporal_leakage(
@@ -212,6 +209,13 @@ def build_history(
     return {"ego_hist": ego_hist[0], "nbr_hist": nbr_hist[0], "nbr_mask": neighbor_mask}
 
 
+def _episode_pixels(episode: Mapping[str, np.ndarray]) -> np.ndarray:
+    frames = episode["pixels"]
+    if frames.ndim != 3 or frames.dtype != np.uint8 or len(frames) != len(episode["ego"]):
+        raise ValueError("Expected uint8 pixels (T, W, H) aligned with the ego frames")
+    return frames
+
+
 def build_episode_windows(
     episode: Mapping[str, np.ndarray],
     *,
@@ -338,11 +342,17 @@ def build_window(
     )
     if not len(win.t):
         raise ValueError(f"No valid expert future at frame t={t}")
+    pixels = {}
+    if "pixels" in episode:
+        pixels["pixels"] = build_pixel_history(
+            _episode_pixels(episode), t=t, history_frames=history_frames
+        )
     return {
         "ego_hist": win.ego_hist[0],
         "nbr_hist": win.nbr_hist[0],
         "nbr_mask": win.nbr_mask[0],
         "target": win.target[0],
+        **pixels,
         "meta": {
             "episode_id": int(win.episode_id[0]),
             "t": int(t),
@@ -564,6 +574,8 @@ class WindowDataset(Dataset[dict[str, Any]]):
             raise ValueError("episodes must not be empty")
 
         per_episode: list[EpisodeWindows] = []
+        # Store each frame once and slice histories at their existing window anchors.
+        self._pixel_frames: dict[int, np.ndarray] = {}
         for idx, item in enumerate(episodes):
             if isinstance(item, tuple) and len(item) == 2:
                 ep_id, ep_arrays = item
@@ -571,6 +583,8 @@ class WindowDataset(Dataset[dict[str, Any]]):
                 ep_id, ep_arrays = idx, item
             else:
                 raise TypeError("Each episode must be an arrays mapping or (episode_id, arrays)")
+            if "pixels" in ep_arrays:
+                self._pixel_frames[parse_episode_int_id(ep_id)] = _episode_pixels(ep_arrays)
             per_episode.append(
                 build_episode_windows(
                     ep_arrays,
@@ -580,6 +594,8 @@ class WindowDataset(Dataset[dict[str, Any]]):
                     max_neighbors=max_neighbors,
                 )
             )
+        if self._pixel_frames and len(self._pixel_frames) != len(per_episode):
+            raise ValueError("Pixel windows require pixel frames and a unique ID for each episode")
 
         self.history_frames = history_frames
         self.prediction_steps = prediction_steps
@@ -630,11 +646,13 @@ class WindowDataset(Dataset[dict[str, Any]]):
         prediction_steps: int = 10,
         max_neighbors: int | None = None,
         normalizer: Normalizer | None = None,
+        load_pixels: bool = True,
     ) -> "WindowDataset":
         """Load kept ``.npz`` files for ``episode_ids`` from ``dataset_dir``."""
         base_dir = Path(dataset_dir)
         episodes = [
-            (ep_id, load_episode_npz(episode_file(base_dir, ep_id))) for ep_id in episode_ids
+            (ep_id, load_episode_npz(episode_file(base_dir, ep_id), load_pixels=load_pixels))
+            for ep_id in episode_ids
         ]
         return cls(
             episodes,
@@ -656,6 +674,7 @@ class WindowDataset(Dataset[dict[str, Any]]):
             "nbr_hist": torch.from_numpy(self.raw_windows.nbr_hist[index]),
             "nbr_mask": self._mask_tensor[index],
             "target": torch.from_numpy(self.raw_windows.target[index]),
+            **self._pixel_sample(index),
             "meta": {
                 "episode_id": self._episode_id_tensor[index],
                 "t": self._t_tensor[index],
@@ -666,12 +685,22 @@ class WindowDataset(Dataset[dict[str, Any]]):
     def __len__(self) -> int:
         return int(self._ego_tensor.shape[0])
 
+    def _pixel_sample(self, index: int) -> dict[str, torch.Tensor]:
+        if not self._pixel_frames:
+            return {}
+        frames = self._pixel_frames[int(self.raw_windows.episode_id[index])]
+        history = build_pixel_history(
+            frames, t=self.raw_windows.t[index], history_frames=self.history_frames
+        )
+        return {"pixels": torch.from_numpy(history)}
+
     def __getitem__(self, index: int) -> dict[str, Any]:
         return {
             "ego_hist": self._ego_tensor[index],
             "nbr_hist": self._nbr_tensor[index],
             "nbr_mask": self._mask_tensor[index],
             "target": self._target_tensor[index],
+            **self._pixel_sample(index),
             "meta": {
                 "episode_id": self._episode_id_tensor[index],
                 "t": self._t_tensor[index],
@@ -730,6 +759,7 @@ def build_splits_and_normalizer(
             prediction_steps=prediction_steps,
             max_neighbors=max_neighbors,
             normalizer=None,
+            load_pixels=False,
         )
         for name in SPLIT_NAMES
     }
@@ -776,6 +806,11 @@ def make_dataloaders(
     ds_cfg = cfg.get("dataset", {})
     batch_size = int(ds_cfg.get("batch_size", 64))
     loader_seed = int(ds_cfg.get("loader_seed", cfg.get("seed", 0)))
+    observation = cfg.get("env", {}).get("config", {}).get("observation", {})
+    load_pixels = (
+        observation.get("type") == "GrayscaleObservation"
+        or cfg.get("model", {}).get("type") == "pixels"
+    )
 
     dataset_dir = root / "datasets" / version
     splits_dir = dataset_dir / "splits"
@@ -803,6 +838,7 @@ def make_dataloaders(
             prediction_steps=prediction_steps,
             max_neighbors=max_neighbors,
             normalizer=normalizer,
+            load_pixels=load_pixels,
         )
         for name in SPLIT_NAMES
     }

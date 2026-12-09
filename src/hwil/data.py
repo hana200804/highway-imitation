@@ -2,7 +2,7 @@
 
 import json
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -11,6 +11,7 @@ from math import ceil, dist, isclose
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
+from typing import Any
 
 import gymnasium as gym
 import numpy as np
@@ -18,7 +19,8 @@ from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.vehicle.behavior import IDMVehicle
 from highway_env.vehicle.controller import ControlledVehicle
 
-from hwil.config import Config, git_provenance, load_config
+from hwil.config import Config, git_provenance, load_inherited_config
+from hwil.pixels import load_pixel_config
 
 EVAL_SEED_START = 100_000
 
@@ -55,12 +57,17 @@ def capture_world_frame(env: AbstractEnv, neighbor_count: int) -> WorldFrame:
     )
 
 
-def load_data_config(path: str | Path) -> Config:
-    """Load collection settings over the base YAML referenced by extends."""
-    path = Path(path)
-    overrides = load_config(path)
-    base = path.parent / overrides.pop("extends")
-    return load_config(base, overrides=overrides)
+def load_data_config(path: str | Path, overrides: Mapping[str, Any] | None = None) -> Config:
+    """Resolve the collection settings and any opt-in pixel observation."""
+    config = load_inherited_config(path, overrides, relative_fields=("pixel_config",))
+    pixel_config = config.pop("pixel_config", None)
+    if pixel_config is not None:
+        pixels = load_pixel_config(pixel_config)
+        observation = pixels["env"]["config"]["observation"]
+        if observation["stack_size"] != config["sequence"]["history_frames"]:
+            raise ValueError("Observation stack_size must match sequence.history_frames")
+        config["env"]["config"]["observation"] = observation
+    return config
 
 
 def collection_seeds(start: int, count: int) -> range:
@@ -102,9 +109,11 @@ def collect_episode(config: Config, seed: int) -> Episode:
         raise ValueError("Collection requires a positive neighbor count")
     timestamps, ego_rows, lanes, actions = [], [], [], []
     neighbor_rows, masks, flags = [], [], []
+    pixel_rows = []
 
     with gym.make(env_settings["id"], config=env_settings["config"]) as wrapped:
         env = wrapped.unwrapped
+        record_pixels = env.config["observation"]["type"] == "GrayscaleObservation"
         sim_hz = env.config["simulation_frequency"]
         policy_hz = env.config["policy_frequency"]
         if (
@@ -125,8 +134,10 @@ def collect_episode(config: Config, seed: int) -> Episode:
         idle = env.action_type.actions_indexes["IDLE"]
 
         while True:
-            _, _, terminated, truncated, _ = rollout.step(idle)
+            observation, _, terminated, truncated, _ = rollout.step(idle)
             frame = capture_world_frame(env, neighbor_count)
+            if record_pixels:
+                pixel_rows.append(observation[-1].copy())
             timestamps.append(env.steps / sim_hz)
             ego_rows.append(frame.ego)
             lanes.append(expert.lane_index[2])
@@ -153,6 +164,7 @@ def collect_episode(config: Config, seed: int) -> Episode:
             "terminated": terminated,
             "truncated": truncated,
             "off_road": off_road,
+            **({"pixels": np.stack(pixel_rows)} if record_pixels else {}),
         },
         env_config={"id": env_settings["id"], "config": env.config},
     )
