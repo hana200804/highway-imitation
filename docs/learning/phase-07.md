@@ -45,6 +45,8 @@ Trong closed-loop, lệnh đúng đạt 32/100 lượt, gồm 20/20 giữ làn v
 
 Lượt bổ sung EXP-18 cho phép tới 60 epoch vì hai seed ở lượt chính chọn epoch cuối 30/30. Early stopping dừng ở 28 / 42 / 36 epoch, ADE thao tác với lệnh đúng gần như không đổi (0,5894 so với 0,5921 m), và closed-loop đạt 18/80 thao tác với lệnh đúng so với 16/80 với lệnh ngẫu nhiên. Huấn luyện lâu hơn không giải quyết khoảng cách giữa open-loop và closed-loop. [Bảng so sánh](../../results/language_v1_e60.md)
 
+Lượt EXP-19 giữ checkpoint cũ nhưng nới cửa sổ phản hồi từ 2 s lên 4 s. Lệnh đúng đạt 33/80 thao tác so với 13/80 của lệnh ngẫu nhiên và 4/80 của prefix rỗng (McNemar p = 1,9 × 10⁻⁶). Khoảng cách open-loop/closed-loop ở EXP-13 chủ yếu do cửa sổ đánh giá quá ngắn, không phải do mô hình bỏ qua chỉ dẫn. Sang phải và tăng tốc vẫn yếu. [Bảng so sánh](../../results/language_v1_r4.md)
+
 ## Năm câu hỏi phỏng vấn
 
 1. **Từ câu tiếng Anh tới mô hình đi qua những bước nào?** Tách từ, tra ID, đệm tối đa 12 vị trí, gắn mặt nạ và tạo embedding từ kèm vị trí. Prefix chỉ được đọc cùng các khung hợp lệ theo mặt nạ nhân quả.

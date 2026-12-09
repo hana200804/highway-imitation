@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from hwil.config import load_config, resolve_data_root, save_run_config
+from hwil.eval import load_eval_config
 
 BASE_CONFIG = Path(__file__).resolve().parents[1] / "configs" / "base.yaml"
 
@@ -26,6 +27,24 @@ def test_load_config_rejects_non_mapping(tmp_path):
 
     with pytest.raises(ValueError, match="Expected a YAML mapping"):
         load_config(path)
+
+
+def test_four_second_response_window_fits_after_warmup():
+    configs = BASE_CONFIG.parent
+    original = load_config(configs / "eval_language.yaml")
+    variant = load_config(configs / "eval_language_r4.yaml")
+    assert variant == {
+        **original,
+        "closed_loop": {**original["closed_loop"], "response_steps": 20},
+    }
+
+    evaluation = load_eval_config(configs / variant["eval_config"])
+    sequence = evaluation["sequence"]
+    closed = variant["closed_loop"]
+    warmup_s = (sequence["history_frames"] - 1) * sequence["dt"]
+    response_s = closed["response_steps"] * sequence["dt"]
+    assert response_s == pytest.approx(4.0)
+    assert warmup_s + response_s <= closed["duration_s"]
 
 
 def test_resolve_data_root(monkeypatch, tmp_path):
