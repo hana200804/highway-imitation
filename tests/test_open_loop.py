@@ -14,6 +14,8 @@ from hwil.dataset import build_splits_and_normalizer, load_dataset_config
 from hwil.eval import load_eval_config
 from hwil.models import MLPPolicy, PixelPolicy
 from hwil.open_loop import ConstantVelocityPolicy
+from hwil.pixels import PIXEL_POLICY_TYPES, PIXEL_SPEED_POLICY
+from hwil.split import load_split, parse_episode_int_id
 from hwil.train import load_checkpoint
 from scripts.eval_closed_loop import _validate_checkpoints
 
@@ -38,6 +40,7 @@ def test_constant_velocity_uses_latest_ego_frame_velocity():
     [
         ("mlp", "v1", MLPPolicy),
         ("pixels", "v1-pixels", PixelPolicy),
+        ("pixels_speed", "v1-pixels", PixelPolicy),
     ],
 )
 def test_train_and_evaluate_cli_on_four_episodes(tmp_path, model_type, version, model_class):
@@ -57,7 +60,7 @@ def test_train_and_evaluate_cli_on_four_episodes(tmp_path, model_type, version, 
         ego[:, 0] = steps * speed * 0.2
         ego[:, 3:5] = speed
         inputs = {}
-        if model_type == "pixels":
+        if model_type in PIXEL_POLICY_TYPES:
             inputs["pixels"] = np.random.default_rng(index).integers(
                 0, 256, (len(steps), 160, 64), dtype=np.uint8
             )
@@ -114,11 +117,21 @@ def test_train_and_evaluate_cli_on_four_episodes(tmp_path, model_type, version, 
     with (run_dir / "metrics.csv").open(encoding="utf-8", newline="") as stream:
         assert len(list(csv.DictReader(stream))) == 2
 
-    if model_type == "pixels":
-        evaluation = load_eval_config(ROOT / "configs/eval_closed_loop_pixels.yaml")
+    if model_type in PIXEL_POLICY_TYPES:
+        evaluation = load_eval_config(ROOT / "configs" / f"eval_closed_loop_{model_type}.yaml")
         evaluation["evaluation"]["training_seeds"] = [2]
-        provenance = _validate_checkpoints(evaluation, data_root, version_dir, ("pixels",))
+        assert evaluation["evaluation"]["policies"] == ["expert", model_type]
+        provenance = _validate_checkpoints(evaluation, data_root, version_dir, (model_type,))
         assert provenance["split_sha256"] == split_info["split_file_sha256"]
+
+    if model_type == PIXEL_SPEED_POLICY:
+        split = load_split(split_info["split_path"], dataset_dir=version_dir)
+        speeds = [20 + parse_episode_int_id(ep_id) for ep_id in split["train"]]
+        assert model.ego_speed_mean.item() == pytest.approx(np.mean(speeds))
+        assert model.ego_speed_std.item() == pytest.approx(np.std(speeds))
+    elif model_type == "pixels":
+        assert model.waypoint_head.in_features == 64
+        assert not any(key.startswith("ego_speed") for key in checkpoint["model_state_dict"])
 
     Path(split_info["normalizer_path"]).unlink()
     reproduced = run("eval_open_loop.py", "--checkpoint", str(checkpoint_path))

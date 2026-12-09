@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pygame
@@ -8,7 +9,7 @@ from highway_env.envs.common.observation import GrayscaleObservation
 
 from hwil.data import collect_episode, load_data_config
 from hwil.dataset import Normalizer, WindowDataset, build_window
-from hwil.eval import evaluate_episode, load_eval_config
+from hwil.eval import LearnedDriver, evaluate_episode, load_eval_config
 from hwil.models import PixelPolicy, build_model
 from hwil.models_pixels import PixelHistoryEncoder
 from hwil.pixels import build_pixel_history, load_pixel_config
@@ -136,6 +137,74 @@ def test_pixel_windows_share_the_kinematics_anchor_and_ignore_future_frames():
     assert "pixels" not in kinematics[2]
     with pytest.raises(ValueError, match="aligned"):
         WindowDataset([{**episode, "pixels": frames[:-1]}])
+
+
+@torch.inference_mode()
+def test_speed_conditioning_uses_only_the_pixel_anchor_and_feeds_the_head():
+    episode = _synthetic_episode()
+    episode["ego"][:, 3] = np.arange(18) + 10
+    episode["pixels"] = np.zeros((18, 8, 4), dtype=np.uint8)
+    poisoned = {**episode, "ego": episode["ego"].copy(), "pixels": episode["pixels"].copy()}
+    poisoned["ego"][7:, 3] = 999
+    poisoned["pixels"][7:] = 255
+    assert "ego_speed" not in WindowDataset([episode])[2]
+    dataset = WindowDataset([episode], include_ego_speed=True)
+    sample = dataset[2]
+    changed = WindowDataset([poisoned], include_ego_speed=True)[2]
+    for key in ("pixels", "ego_speed"):
+        torch.testing.assert_close(sample[key], changed[key])
+    torch.testing.assert_close(sample["ego_speed"], torch.tensor([16.0]))
+    np.testing.assert_array_equal(
+        sample["ego_speed"].numpy(), build_window(episode, 6, include_ego_speed=True)["ego_speed"]
+    )
+
+    model = build_model(load_training_config(CONFIGS / "model_pixels_speed.yaml"))
+    model.fit_ego_speed_normalizer(torch.tensor([[10.0], [14.0]]), std_floor=0.01)
+    model.waypoint_head.weight.zero_()
+    model.waypoint_head.weight[:, -1] = 1.0
+    model.waypoint_head.bias.zero_()
+    pixels = sample["pixels"].repeat(2, 1, 1, 1)
+    speed = torch.stack((sample["ego_speed"], torch.tensor([12.0])))
+    assert model.waypoint_head.in_features == 65
+    output = model({"pixels": pixels, "ego_speed": speed})
+    assert output.shape == (2, 10, 2)
+    torch.testing.assert_close(output[:, 0, 0], torch.tensor([2.0, 0.0]))
+    with pytest.raises(ValueError, match="ego_speed"):
+        model({"pixels": pixels, "ego_speed": speed[:, 0]})
+
+    default = build_model(load_training_config(CONFIGS / "model_pixels.yaml"))
+    torch.testing.assert_close(
+        default({"pixels": pixels, "ego_speed": speed}), default({"pixels": pixels}), rtol=0, atol=0
+    )
+
+
+def test_online_speed_input_is_aligned_with_latest_post_step_image():
+    config = load_eval_config(CONFIGS / "eval_closed_loop_pixels_speed.yaml")
+    config["env"] = config["traffic_envs"]["normal"]
+    model = build_model(load_training_config(CONFIGS / "model_pixels_speed.yaml"))
+    episode = _synthetic_episode()
+    normalizer = Normalizer.fit(WindowDataset([episode]))
+    driver = LearnedDriver(config, model, normalizer)
+    env = SimpleNamespace(vehicle=SimpleNamespace(speed=0.0))
+    k = config["sequence"]["history_frames"]
+    episode["pixels"] = np.zeros((len(episode["ego"]), 8, 4), dtype=np.uint8)
+    for step in range(1, k + 2):
+        env.vehicle.speed = 20.0 + step
+        observation = np.zeros((k, 8, 4), dtype=np.uint8)
+        observation[-1] = step
+        batch = driver._input_batch(env, step, observation)
+        if step == 1:
+            assert batch is None
+            continue
+        episode["pixels"][step - 2] = observation[-1]
+        episode["ego"][step - 2, 3] = env.vehicle.speed
+        if step <= k:
+            assert batch is None
+    offline = WindowDataset([episode], include_ego_speed=True)[0]
+    assert batch is not None
+    assert batch["ego_speed"].shape == (1, 1)
+    for key in ("pixels", "ego_speed"):
+        torch.testing.assert_close(batch[key][0], offline[key])
 
 
 @pytest.mark.smoke

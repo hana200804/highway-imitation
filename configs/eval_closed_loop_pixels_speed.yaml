@@ -1,0 +1,3 @@
+extends: eval_closed_loop_pixels.yaml
+evaluation:
+  policies: [expert, pixels_speed]

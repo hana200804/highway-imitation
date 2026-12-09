@@ -32,6 +32,7 @@ from hwil.data import (
     load_data_config,
 )
 from hwil.dataset import Normalizer, build_history
+from hwil.models import PixelPolicy
 from hwil.pixels import build_pixel_history
 from hwil.safety import SafetyLayer, SafetyReason
 
@@ -154,7 +155,11 @@ class LearnedDriver:
             return None
         frames = np.stack(self.pixel_history)
         history = build_pixel_history(frames, t=len(frames) - 1, history_frames=self.history_frames)
-        return {"pixels": torch.from_numpy(history).unsqueeze(0)}
+        batch = {"pixels": torch.from_numpy(history).unsqueeze(0)}
+        if isinstance(self.model, PixelPolicy) and self.model.use_ego_speed:
+            # The current vehicle state is aligned with the most recent post-step image.
+            batch["ego_speed"] = torch.tensor([[env.vehicle.speed]], dtype=torch.float32)
+        return batch
 
     @torch.inference_mode()
     def act(

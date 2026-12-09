@@ -6,6 +6,9 @@ import numpy as np
 
 from hwil.config import Config, load_config
 
+PIXEL_SPEED_POLICY = "pixels_speed"
+PIXEL_POLICY_TYPES = frozenset({"pixels", PIXEL_SPEED_POLICY})
+
 
 def load_pixel_config(path: str | Path) -> Config:
     """Resolve the base YAML and adapt the observation mapping for HighwayEnv."""

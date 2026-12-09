@@ -16,6 +16,7 @@ from hwil.config import Config, load_config, resolve_data_root, save_run_config
 from hwil.dataset import Normalizer, compute_file_sha256, load_dataset_metadata
 from hwil.eval import evaluate_episode, held_out_seeds, load_eval_config
 from hwil.eval_report import DISPLAY_NAMES, POLICIES, write_report
+from hwil.pixels import PIXEL_POLICY_TYPES
 from hwil.train import load_checkpoint
 
 REPO_DIR = Path(__file__).resolve().parents[1]
@@ -49,7 +50,7 @@ def _validate_checkpoints(
                 or run["seed"] != seed
             ):
                 raise ValueError(f"Checkpoint does not match evaluation data or settings: {path}")
-            if policy == "pixels":
+            if policy in PIXEL_POLICY_TYPES:
                 observation = config["traffic_envs"]["normal"]["config"]["observation"]
                 # The resolved checkpoint YAML serializes the HighwayEnv tuple as a list.
                 expected = {**observation}
@@ -125,7 +126,7 @@ def run_evaluation(config: Config, data_root: Path, results_dir: Path) -> Path:
         raise ValueError("Evaluation requires distinct supported policy names")
     observation = config["traffic_envs"]["normal"]["config"]["observation"]
     if any(
-        (policy == "pixels") != (observation["type"] == "GrayscaleObservation")
+        (policy in PIXEL_POLICY_TYPES) != (observation["type"] == "GrayscaleObservation")
         for policy in policies
         if policy != "expert"
     ):

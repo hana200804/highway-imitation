@@ -12,6 +12,7 @@ from hwil.dataset import Normalizer, WindowDataset, compute_file_sha256
 from hwil.language import WordTokenizer
 from hwil.language_dataset import LanguageWindowDataset, load_language_artifacts
 from hwil.language_open_loop import score_language_split
+from hwil.pixels import PIXEL_POLICY_TYPES, PIXEL_SPEED_POLICY
 from hwil.split import load_split
 from hwil.train import evaluate_policy, load_checkpoint
 
@@ -64,6 +65,7 @@ def held_out_loaders(
 
     split = load_split(split_path, dataset_dir=dataset_dir)
     sequence = config["sequence"]
+    model_type = config.get("model", {}).get("type")
     if tokenizer is not None:
         language_dir = dataset_dir / "language"
         saved_tokenizer, language_config = load_language_artifacts(language_dir, config, split_hash)
@@ -81,7 +83,8 @@ def held_out_loaders(
             prediction_steps=sequence["prediction_steps"],
             max_neighbors=config["data"]["neighbors"],
             normalizer=normalizer,
-            load_pixels=config.get("model", {}).get("type") == "pixels",
+            load_pixels=model_type in PIXEL_POLICY_TYPES,
+            include_ego_speed=model_type == PIXEL_SPEED_POLICY,
         )
         if tokenizer is not None:
             dataset = LanguageWindowDataset(
