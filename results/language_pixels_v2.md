@@ -1,6 +1,6 @@
 # EXP-24 — Pixel CNN với tốc độ ego và chỉ dẫn trên v2-pixels
 
-Thay đổi chỉ dẫn làm thay đổi ADE open-loop. Lệnh đúng có ADE thấp hơn lệnh ngẫu nhiên và lệnh rỗng ở cả năm lớp test. Trong closed-loop, cả ba chế độ đều đạt **40/100** chỉ dẫn và **20/80** thao tác, với **McNemar p = 1** trong cả hai phép so sánh. EXP-24 chưa đạt tiêu chí cải thiện tuân thủ thao tác. Lớp an toàn đã từ chối toàn bộ waypoint của checkpoint có ngôn ngữ trong lượt closed-loop này.
+**Lượt chạy không hợp lệ. Lỗi pipeline đang được điều tra.** Các bảng dưới đây lưu số liệu để đối chiếu khi chẩn đoán. Kết luận về giả thuyết EXP-24 chờ lượt chạy lại.
 
 Huấn luyện Behavior Cloning trên `v2-pixels` với ba seed `0`, `1`, `2`. Đối chứng dùng checkpoint CNN có tốc độ ego của EXP-23 cùng seed và cùng thống kê chuẩn hóa. Nhãn `KEEP_LANE` chiếm 88.421/95.200 cửa sổ train và 19.064/20.400 cửa sổ test, nên ADE toàn tập chủ yếu phản ánh nhóm giữ làn. [Báo cáo EXP-23](pixels_speed_v2.md)
 
@@ -45,7 +45,7 @@ Các chế độ dùng cùng cửa sổ và mục tiêu. Test dùng cách diễn
 | CNN có tốc độ ego (EXP-23) | `all` | 20400 | 0.1416 ± 0.0010 | 0.3079 ± 0.0047 |
 | CNN có tốc độ ego (EXP-23) | `maneuvers` | 1336 | 1.2064 ± 0.0244 | 2.4898 ± 0.0598 |
 
-Trên nhóm thao tác, ADE là **1,0809 m** với lệnh đúng, **2,1375 m** với lệnh ngẫu nhiên và **6,9019 m** với lệnh rỗng. So với đối chứng EXP-23, lệnh đúng giảm ADE ở hai lớp đổi làn và có ADE cao hơn ở hai lớp đổi tốc độ và lớp giữ làn. ADE toàn tập với lệnh đúng là 0,0988 ± 0,0080 m trên val dùng cách diễn đạt train và 1,2258 ± 0,5544 m trên test dùng cách diễn đạt giữ lại. Hai tập có episode và cách diễn đạt khác nhau.
+ADE toàn tập với lệnh đúng là 0,0988 ± 0,0080 m trên val dùng cách diễn đạt train và 1,2258 ± 0,5544 m trên test dùng cách diễn đạt giữ lại. Hai tập có episode và cách diễn đạt khác nhau.
 
 ## Closed-loop
 

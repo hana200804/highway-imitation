@@ -91,11 +91,11 @@ EXP-22 tăng dữ liệu lên 1.000 episode và giữ đầu vào chỉ ảnh. A
 
 EXP-23 kết hợp tốc độ ego với tập v2. ADE của CNN giảm xuống **0,16076 ± 0,00049 m** trên test v1 và **0,14161 ± 0,00099 m** trên test v2. Mốc Transformer Phase 4 là **0,1332 m** trên test v1. Va chạm đạt **41,00 ± 19,08%** ở `normal` và **80,00 ± 18,03%** ở `dense`. Mức giảm ADE chưa đi kèm cải thiện closed-loop. [Báo cáo EXP-23](../../results/pixels_speed_v2.md)
 
-EXP-24 thêm chỉ dẫn vào CNN có tốc độ. Trên nhóm thao tác test, ADE với lệnh đúng là **1,0809 m**, thấp hơn **2,1375 m** với lệnh ngẫu nhiên và **6,9019 m** với lệnh rỗng. Trong closed-loop, cả ba chế độ đạt **40/100** chỉ dẫn và **20/80** thao tác, với **p = 1** ở cả hai phép McNemar. Lớp an toàn từ chối **2.450/2.450** dự đoán ở mỗi chế độ. Từ bước suy luận đầu tiên, phanh dự phòng điều khiển xe. [Báo cáo EXP-24](../../results/language_pixels_v2.md)
+EXP-24 thêm chỉ dẫn vào CNN có tốc độ. Lượt chạy không hợp lệ do lỗi pipeline đang được điều tra. Lớp an toàn từ chối **2.450/2.450** dự đoán ở mỗi chế độ dùng checkpoint EXP-24. Từ bước suy luận đầu tiên, phanh dự phòng điều khiển xe. [Dữ liệu chẩn đoán EXP-24](../../results/language_pixels_v2.md)
 
 ## Kết luận Phase 10
 
-Tốc độ ego là đầu vào mang lại mức giảm ADE lớn nhất trên cùng test v1. Tăng số episode với đầu vào chỉ ảnh giúp giảm sai số, song vẫn chưa vượt mốc vận tốc không đổi. Kết hợp tốc độ với tập lớn hơn cải thiện ADE thêm và vẫn còn khoảng cách với Transformer kinematics. Thí nghiệm ngôn ngữ cho thấy waypoint phản ứng với chỉ dẫn trong open-loop. Để biến thay đổi đó thành hành vi lái, waypoint cần qua được lớp an toàn.
+Tốc độ ego là đầu vào mang lại mức giảm ADE lớn nhất trên cùng test v1. Tăng số episode với đầu vào chỉ ảnh giúp giảm sai số, song vẫn chưa vượt mốc vận tốc không đổi. Kết hợp tốc độ với tập lớn hơn cải thiện ADE thêm và vẫn còn khoảng cách với Transformer kinematics. Khả năng lái theo chỉ dẫn từ ảnh chờ được đánh giá lại sau khi sửa pipeline EXP-24.
 
 **Hướng nghiên cứu tiếp theo.** Thử encoder thị giác và ngôn ngữ tiền huấn luyện như CLIP hoặc SigLIP, tái cân bằng nhãn huấn luyện và báo kết quả riêng cho từng thao tác hiếm. Theo dõi tỷ lệ waypoint khả thi và lý do fallback. Sau khi có policy ảnh tạo được waypoint khả thi ổn định, thử DAgger trên ảnh để bổ sung trạng thái do chính policy gặp trong closed-loop.
 
