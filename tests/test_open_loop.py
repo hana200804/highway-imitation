@@ -161,8 +161,10 @@ def test_train_and_evaluate_cli_on_four_episodes(tmp_path, model_name, version, 
     if expanded:
         paired = run(
             "eval_open_loop.py",
-            "--checkpoint", str(checkpoint_path),
-            "--test-data-version", "v1-pixels",
+            "--checkpoint",
+            str(checkpoint_path),
+            "--test-data-version",
+            "v1-pixels",
         )
         assert paired == {
             "test_data_version": "v1-pixels",
