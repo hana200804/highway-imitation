@@ -1,0 +1,112 @@
+# Phase 10 trên Colab CPU
+
+Chạy khối lệnh sau từ thư mục gốc của checkout chứa mã Phase 10 trên Colab Linux (CPU).
+Trong notebook, đặt `%%bash` ở đầu ô để các lệnh dùng chung biến môi trường. Dữ liệu và
+kết quả được ghi vào `/content/hwil-phase10` trong phiên Colab hiện tại.
+
+## Cài đặt, kiểm tra ảnh và thu thập
+
+```bash
+set -euo pipefail
+python -m pip install 'uv==0.13.7'
+uv venv --python 3.12
+uv pip install --python .venv/bin/python -r requirements.txt -e .
+export SDL_VIDEODRIVER=offscreen
+export HWIL_DATA_ROOT=/content/hwil-phase10
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+mkdir -p "$HWIL_DATA_ROOT"
+
+.venv/bin/python - <<'PY'
+import numpy as np
+import pygame
+
+from hwil.data import collect_episode, load_data_config
+
+config = load_data_config("configs/data_pixels_v1.yaml")
+episode = collect_episode(config, seed=config["data"]["seed_start"])
+frames = episode.arrays["pixels"]
+observation = config["env"]["config"]["observation"]
+assert pygame.display.get_driver() == "offscreen"
+assert frames.dtype == np.uint8
+assert frames.shape == (len(episode.arrays["t"]), *observation["observation_shape"])
+assert np.ptp(frames, axis=(1, 2)).all(), "Có khung hình chỉ chứa một giá trị"
+assert np.any(frames[1:] != frames[:-1]), "Khung hình không đổi qua các bước"
+print(pygame.display.get_driver(), frames.shape, frames.dtype, frames.min(), frames.max())
+PY
+
+.venv/bin/python scripts/collect_expert.py --config configs/data_pixels_v1.yaml
+.venv/bin/python scripts/build_splits.py --config configs/dataset_pixels_v1.yaml
+
+.venv/bin/python - <<'PY'
+import hashlib
+import os
+from pathlib import Path
+
+path = Path(os.environ["HWIL_DATA_ROOT"]) / "datasets/v1-pixels/splits/split.json"
+lf = path.read_bytes().replace(b"\r\n", b"\n")
+phase4_hash = "ef438cd2e03cd157efe21f889eeed883890c2aa49bf20dd309eab17609d9b6d3"
+assert phase4_hash in {
+    hashlib.sha256(lf).hexdigest(),
+    hashlib.sha256(lf.replace(b"\n", b"\r\n")).hexdigest(),
+}, "Danh sách hoặc thứ tự episode khác split Phase 4"
+print(path, hashlib.sha256(lf).hexdigest())
+PY
+```
+
+Lần kiểm tra đầu chạy một episode IDM/MOBIL trong bộ nhớ với seed 0. Lần thu thập chính
+dùng seed 0–263 và 4 tiến trình, kế thừa thời lượng 30 giây và tần số policy 5 Hz từ v1.
+Split theo episode dùng tỷ lệ 70/15/15, seed 42 và dự kiến có 185/40/39 episode nếu giữ đủ
+264 episode như v1. Kiểm tra SHA-256 chấp nhận cả LF và CRLF để đối chiếu thứ tự episode với
+Phase 4. Thống kê chuẩn hóa được khớp trên train và tiếp tục dùng các trường kinematics cùng
+waypoint. CNN chia pixel cho 255 khi chạy. [Thống kê v1](../results/data_v1_stats.md) ·
+[Split Phase 4](../results/open_loop_v1.md)
+
+## Huấn luyện và đánh giá
+
+Chạy tiếp trong cùng thư mục. Ô lệnh này khai báo lại các biến cho một tiến trình Bash mới.
+
+```bash
+set -euo pipefail
+export SDL_VIDEODRIVER=offscreen
+export HWIL_DATA_ROOT=/content/hwil-phase10
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+
+for seed in 0 1 2; do
+  .venv/bin/python scripts/train.py --config configs/model_pixels.yaml --seed "$seed"
+done
+
+for seed in 0 1 2; do
+  run="$HWIL_DATA_ROOT/runs/pixels/seed${seed}"
+  .venv/bin/python scripts/eval_open_loop.py --checkpoint "$run/best.pt" \
+    | tee "$run/open_loop.json"
+done
+
+.venv/bin/python scripts/eval_closed_loop.py --config configs/eval_closed_loop_pixels.yaml \
+  --results-dir "$HWIL_DATA_ROOT/eval/phase10-summary"
+```
+
+So sánh ADE/FDE trên val/test bằng trung bình và độ lệch chuẩn mẫu của ba seed. Closed-loop
+dùng expert IDM/MOBIL và ba checkpoint pixel, cùng 100 seed môi trường `100000`–`100099` ở
+mỗi mật độ `normal`/`dense` như Phase 4. Policy pixel bắt đầu dự đoán ở quyết định thứ sáu
+vì năm ảnh đầu được lấy sau năm bước mô phỏng, khớp cách collection ghi các khung. Mốc
+Transformer Phase 4 dùng bốn bước khởi động vì lịch sử kinematics online tính cả trạng thái
+`reset`. Đối chiếu ADE/FDE, va chạm, quãng đường, tốc độ, jerk, ngoài đường, fallback và tỷ lệ
+từ chối với bảng đã lưu. [Open-loop Phase 4](../results/open_loop_v1.md) ·
+[Closed-loop Phase 4](../results/closed_loop_v1.md)
+
+## Tệp kết quả và dung lượng
+
+| Đường dẫn dưới `$HWIL_DATA_ROOT` | Nội dung |
+| --- | --- |
+| `datasets/v1-pixels/` | Các episode NPZ và `metadata.json` |
+| `datasets/v1-pixels/splits/` | `split.json` và `normalizer.json` |
+| `runs/pixels/seed{0,1,2}/` | `best.pt`, `config.yaml`, `metrics.csv`, `final_metrics.json`, `open_loop.json` |
+| `eval/closed_loop_v1-pixels_<UTC>/` | `config.yaml`, `episodes.csv`, `wall_clock_seconds.txt` |
+| `eval/phase10-summary/` | `closed_loop_v1-pixels.csv`, báo cáo Markdown và biểu đồ PNG trong `figures/` |
+
+Với 39.600 khung `uint8` kích thước 160×64, riêng phần pixel chiếm khoảng 387 MiB trước khi nén.
+Ước lượng bảo thủ cho dữ liệu trên đĩa là khoảng 400 MiB, tính cả các mảng kinematics nếu NPZ
+nén được rất ít. Dự trù 1 GiB cho dữ liệu và kết quả Phase 10, rồi đo dung lượng thực tế bằng
+`du -sh "$HWIL_DATA_ROOT/datasets/v1-pixels"` ngay sau thu thập.
+Các probe Windows và WSL2 chỉ cung cấp ước lượng thông lượng. Thời gian và dung lượng NPZ
+trên Colab sẽ được lấy từ lần chạy chính. [Probe pixel](pixel-observation.md)
