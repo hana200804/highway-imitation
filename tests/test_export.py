@@ -1,4 +1,6 @@
 import json
+import signal
+from multiprocessing import get_context
 from pathlib import Path
 from shutil import copytree
 
@@ -551,10 +553,8 @@ def test_loads_existing_v1_release_with_safety_defaults(packaged, episode, tmp_p
     assert rejected.fallback_command == ControlCommand(-2.0, 0.0)
 
 
-@pytest.mark.filterwarnings("ignore:torch.ao.quantization is deprecated:DeprecationWarning")
-def test_quantized_predictor_loads_and_runs(packaged, episode, tmp_path):
-    checkpoint, _, _ = packaged
-    release = tmp_path / "quantized"
+def _check_quantized_predictor(checkpoint, release, history):
+    torch.set_num_threads(1)
     export_release(checkpoint, release, quantize=True)
     predictor = Predictor(release)
     assert predictor.manifest["quantization"] == "dynamic-qint8"
@@ -562,7 +562,6 @@ def test_quantized_predictor_loads_and_runs(packaged, episode, tmp_path):
         isinstance(layer, torch.ao.nn.quantized.dynamic.Linear)
         for layer in predictor.model.modules()
     )
-    history = recorded_history(episode)
     result = predictor.predict(history, now=history["t"][-1])
     assert result.accepted and result.waypoints.shape == (10, 2)
     assert np.isfinite(result.waypoints).all()
@@ -578,3 +577,25 @@ def test_quantized_predictor_loads_and_runs(packaged, episode, tmp_path):
     expected = f"qint8.*{required_engine!r}.*{active_engine!r}.*fp32.*re-export"
     with pytest.raises(ValueError, match=expected):
         Predictor(release)
+
+
+def test_quantized_predictor_loads_and_runs(packaged, episode, tmp_path):
+    checkpoint, _, _ = packaged
+    child = get_context("spawn").Process(
+        target=_check_quantized_predictor,
+        args=(checkpoint, tmp_path / "quantized", recorded_history(episode)),
+    )
+    child.start()
+    child.join(timeout=60)
+    if child.is_alive():
+        child.kill()
+        child.join()
+        child.close()
+        pytest.fail("Quantized predictor subprocess timed out after 60 seconds")
+
+    exit_code = child.exitcode
+    child.close()
+    # Windows can report STATUS_ILLEGAL_INSTRUCTION as a signed or unsigned exit code.
+    if exit_code == -signal.SIGILL or (exit_code & 0xFFFFFFFF) == 0xC000001D:
+        pytest.skip("Quantized predictor hit an illegal instruction on this runner's CPU")
+    assert exit_code == 0, f"Quantized predictor subprocess exited with code {exit_code}"
