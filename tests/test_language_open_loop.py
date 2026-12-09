@@ -3,11 +3,12 @@ from types import SimpleNamespace
 
 import numpy as np
 import torch
+import yaml
 from torch.utils.data import DataLoader
 
 from hwil.config import load_config
 from hwil.language import Instruction, WordTokenizer
-from hwil.language_dataset import LanguageWindowDataset
+from hwil.language_dataset import LanguageWindowDataset, load_language_artifacts
 from hwil.language_open_loop import OpenLoopInstructions, score_language_split
 from scripts.report_language import mcnemar_maneuvers
 
@@ -64,6 +65,54 @@ def test_open_loop_uses_original_class_and_same_held_out_rows_in_all_modes(tmp_p
         assert result["KEEP_LANE"] == {"count": 1, "ade_m": 1.0, "fde_m": 2.0}
         assert result["SPEED_UP"] == {"count": 2, "ade_m": 3.0, "fde_m": 6.0}
         assert result["maneuvers"] == result["SPEED_UP"]
+
+
+def test_exp24_reuses_raw_annotations_with_canonical_tokens_and_train_only_dropout(tmp_path):
+    pools = CONFIG["paraphrases"]
+    raw = WordTokenizer.fit(pools["train"], **CONFIG["tokenizer"])
+    raw.save(tmp_path / "tokenizer.json")
+    config = {
+        "data": {"version": "v2-pixels"},
+        "sequence": {"history_frames": 5, "prediction_steps": 10},
+        "language": {"canonicalize_instructions": True, "instruction_dropout": 0.1},
+    }
+    snapshot = {**CONFIG, "data_version": "v2-pixels", "sequence": config["sequence"]}
+    snapshot["split_file_sha256"] = "fixture"
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({"config": snapshot}), encoding="utf-8")
+    tokenizer, annotations = load_language_artifacts(tmp_path, config, "fixture")
+    assert WordTokenizer.load(tmp_path / "tokenizer.json").to_dict() == raw.to_dict()
+    assert annotations == snapshot
+
+    label = Instruction.KEEP_LANE
+    count = 48
+    path = tmp_path / "train.npz"
+    np.savez(
+        path,
+        episode_id=np.arange(count),
+        t=np.full(count, 4),
+        instruction=[label] * count,
+        text=[pools["train"][label][1]] * count,
+    )
+
+    class Windows(list):
+        raw_windows = SimpleNamespace(episode_id=np.arange(count), t=np.full(count, 4))
+        normalizer = None
+
+    windows = Windows({"target": torch.tensor([1.0, 0.0])} for _ in range(count))
+    kwargs = {"seed": 42, "instruction_dropout": config["language"]["instruction_dropout"]}
+    train = LanguageWindowDataset(windows, path, tokenizer, annotations, split="train", **kwargs)
+    val = LanguageWindowDataset(windows, path, tokenizer, annotations, split="val", **kwargs)
+    train.set_epoch(5)
+    val.set_epoch(5)
+    blank = [i for i in range(count) if not train[i]["instr_mask"].any()]
+    assert 0 < len(blank) < count
+    assert all(not train[i]["instr_tokens"].any() for i in blank)
+    assert all(val[i]["instr_mask"].any() for i in range(count))
+    train.set_epoch(5)
+    assert blank == [i for i in range(count) if not train[i]["instr_mask"].any()]
+    expected, mask = tokenizer.encode(pools["held_out"][label][0])
+    torch.testing.assert_close(val[0]["instr_tokens"], torch.from_numpy(expected))
+    torch.testing.assert_close(val[0]["instr_mask"], torch.from_numpy(mask))
 
 
 def test_mcnemar_compares_only_accepted_paired_maneuvers():

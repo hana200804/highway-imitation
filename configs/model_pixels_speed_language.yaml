@@ -3,3 +3,5 @@ model:
   language: true
 language:
   class_sampling_power: 0.5
+  canonicalize_instructions: true
+  instruction_dropout: 0.1

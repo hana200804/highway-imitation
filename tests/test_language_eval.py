@@ -92,6 +92,33 @@ def test_ablation_scores_the_requested_lane(monkeypatch, mode):
     assert not request.validator.rejection_counts
 
 
+def test_canonical_checkpoint_feeds_train_tokens_for_held_out_rollout(monkeypatch):
+    config = load_config(CONFIGS / "language.yaml")
+    pools = config["paraphrases"]
+    raw = WordTokenizer.fit(pools["train"], **config["tokenizer"])
+    tokenizer = WordTokenizer.from_dict(raw.with_canonical_commands(pools["train"]).to_dict())
+    monkeypatch.setattr(
+        "hwil.language_eval.instruction_scene", lambda env: (EgoState(1, 20), Scene(3, 30))
+    )
+    held_out = pools["held_out"][Instruction.KEEP_LANE][0]
+    request = InstructionRollout(
+        lambda env: held_out,
+        InstructionValidator(tokenizer),
+        pools["held_out"],
+        mode="correct",
+        seed=0,
+        response_steps=20,
+        speed_delta_mps=1.0,
+    )
+    batch = {}
+    request.before_predict(None, 6, batch)
+    ids, mask = raw.encode(pools["train"][Instruction.KEEP_LANE][0])
+    np.testing.assert_array_equal(batch["instr_tokens"][0], ids)
+    np.testing.assert_array_equal(batch["instr_mask"][0], mask)
+    assert request.metrics()["instruction_text"] == held_out
+    assert request.metrics()["instruction_accepted"]
+
+
 @pytest.fixture(scope="module")
 def normalizer():
     data = load_data_config(CONFIGS / "data_v1.yaml")

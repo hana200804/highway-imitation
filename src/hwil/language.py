@@ -90,12 +90,19 @@ class WordTokenizer:
     """Fixed-length word IDs fitted from training paraphrases."""
 
     VERSION = "word-v1"
+    CANONICAL_VERSION = "word-canonical-v1"
     PAD = "[PAD]"
     UNK = "[UNK]"
     PAD_ID = 0
     UNK_ID = 1
 
-    def __init__(self, vocab: dict[str, int], max_length: int) -> None:
+    def __init__(
+        self,
+        vocab: dict[str, int],
+        max_length: int,
+        *,
+        canonical_phrases: dict[str, str] | None = None,
+    ) -> None:
         if max_length < 1:
             raise ValueError("Tokenizer max_length must be positive")
         if (
@@ -107,6 +114,17 @@ class WordTokenizer:
         self._vocab = dict(vocab)
         self._tokens = [word for word, _ in sorted(vocab.items(), key=lambda pair: pair[1])]
         self.max_length = max_length
+        self._canonical_phrases = dict(canonical_phrases or {})
+        if canonical_phrases is not None and self._canonical_phrases.keys() != set(Instruction):
+            raise ValueError("Canonical phrases must cover every instruction")
+        for label, phrase in self._canonical_phrases.items():
+            words = _words(phrase)
+            if (
+                _parse_instruction(words) != label
+                or len(words) > self.max_length
+                or any(word not in self._vocab for word in words)
+            ):
+                raise ValueError(f"Invalid canonical phrase for {label}: {phrase!r}")
 
     @property
     def vocab_size(self) -> int:
@@ -131,8 +149,23 @@ class WordTokenizer:
         vocab.update({word: index for index, word in enumerate(words, start=2)})
         return cls(vocab, max_length)
 
+    def with_canonical_commands(
+        self, train_paraphrases: Mapping[Instruction, Sequence[str]]
+    ) -> "WordTokenizer":
+        """Encode supported paraphrases with one representative from the train pool."""
+        return WordTokenizer(
+            self._vocab,
+            self.max_length,
+            canonical_phrases={label.value: train_paraphrases[label][0] for label in Instruction},
+        )
+
     def encode(self, text: str) -> tuple[np.ndarray, np.ndarray]:
-        words = _words(text)[: self.max_length]
+        words = _words(text)
+        if self._canonical_phrases:
+            phrase = self._canonical_phrases.get(_parse_instruction(words))
+            if phrase is not None:
+                words = _words(phrase)
+        words = words[: self.max_length]
         ids = np.full(self.max_length, self.PAD_ID, dtype=np.int64)
         ids[: len(words)] = [self._vocab.get(word, self.UNK_ID) for word in words]
         return ids, ids != self.PAD_ID
@@ -141,14 +174,25 @@ class WordTokenizer:
         return " ".join(self._tokens[index] for index in ids if index != self.PAD_ID)
 
     def to_dict(self) -> dict:
-        return {
+        payload = {
             "version": self.VERSION,
             "max_length": self.max_length,
             "vocab": dict(self._vocab),
         }
+        if self._canonical_phrases:
+            payload.update(
+                version=self.CANONICAL_VERSION, canonical_phrases=self._canonical_phrases.copy()
+            )
+        return payload
 
     @classmethod
     def from_dict(cls, payload: Mapping) -> "WordTokenizer":
+        if payload["version"] == cls.CANONICAL_VERSION:
+            return cls(
+                payload["vocab"],
+                payload["max_length"],
+                canonical_phrases=payload["canonical_phrases"],
+            )
         if payload["version"] != cls.VERSION:
             raise ValueError(f"Unsupported tokenizer version: {payload['version']!r}")
         return cls(payload["vocab"], payload["max_length"])
@@ -234,6 +278,12 @@ _INSTRUCTION_PATTERNS = {
 }
 
 
+def _parse_instruction(words: Sequence[str]) -> Instruction | None:
+    command = " ".join(words)
+    matches = [label for label, rule in _INSTRUCTION_PATTERNS.items() if rule.fullmatch(command)]
+    return matches[0] if len(matches) == 1 else None
+
+
 class InstructionValidator:
     """Parse one complete command and check it against the current road scene."""
 
@@ -260,13 +310,9 @@ class InstructionValidator:
         if unk_fraction > self.config.max_unk_fraction:
             return Decision(False, Reason.OUT_OF_VOCAB, None, 0.0)
 
-        command = " ".join(words)
-        matches = [
-            label for label, rule in _INSTRUCTION_PATTERNS.items() if rule.fullmatch(command)
-        ]
-        if len(matches) != 1:
+        instruction = _parse_instruction(words)
+        if instruction is None:
             return Decision(False, Reason.LOW_CONFIDENCE, None, 0.0)
-        instruction = matches[0]
         confidence = 1.0 - unk_fraction
 
         if (
