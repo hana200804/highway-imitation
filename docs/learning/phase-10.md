@@ -85,6 +85,10 @@ Kết quả chỉ dùng ảnh là âm tính. ADE/FDE kiểm thử qua ba seed l�
 
 Ở `normal`, Pixel CNN có tỷ lệ va chạm 22,33 ± 4,73% và đi được 411,67 ± 52,70 m. Transformer đạt 32,33 ± 27,65% và 521,89 ± 63,04 m. Pixel CNN dùng fallback ở 41,76 ± 11,76% số bước và lớp an toàn từ chối 43,95 ± 12,23% số dự đoán. Lớp an toàn đã đảm nhận phần đáng kể việc điều khiển xe. Ở `dense`, CNN va chạm 67,67 ± 11,15% và đi được 246,39 ± 13,07 m, so với 68,33 ± 19,50% và 315,86 ± 80,81 m của Transformer. [Báo cáo và lệnh tái lập EXP-20](../../results/pixels_v1.md) · [Nhật ký thí nghiệm](../EXPERIMENTS.md)
 
+EXP-21 bổ sung một giá trị tốc độ ego ở khung cuối. Trên cùng test v1, ADE giảm xuống **0,1710 ± 0,0040 m**, vượt mốc vận tốc không đổi. Fallback giảm xuống **7,66 ± 4,03%** ở `normal` và **6,27 ± 3,70%** ở `dense`. Va chạm vẫn cao, lần lượt **35,33 ± 18,15%** và **77,00 ± 12,17%**. [Báo cáo EXP-21](../../results/pixels_speed_v1.md)
+
+EXP-22 tăng dữ liệu lên 1.000 episode và giữ đầu vào chỉ ảnh. ADE đạt **0,2888 ± 0,0158 m** trên test v1 và **0,2609 ± 0,0131 m** trên test v2. Kết quả trên cùng test v1 cho thấy tốc độ hiện tại của ego đem lại mức cải thiện lớn hơn tăng dữ liệu. Colab thu hồi runtime giữa lượt closed-loop đầu. Lượt đánh giá hoàn chỉnh chạy lại với cùng commit và checkpoint cho tỷ lệ va chạm **19,67 ± 4,16%** ở `normal` và **60,67 ± 8,39%** ở `dense`. [Báo cáo EXP-22](../../results/pixels_v2.md)
+
 ## Năm câu hỏi phỏng vấn
 
 1. **Vì sao Phase 10 dùng ảnh xám góc nhìn từ trên xuống chưa phải là một hệ VLA đầy đủ?** Đầu vào mới là ảnh render phẳng `160×64` của bộ mô phỏng chứ chưa có camera thật hay LiDAR, chuyên gia vẫn là IDM/MOBIL theo luật, và bước này tách riêng ảnh để so công bằng với mốc kinematics Phase 4 trước khi ghép ngôn ngữ. Dù vậy, nó kiểm chứng được bước chuyển quan trọng từ trạng thái số có sẵn sang học đặc trưng thị giác đầu-cuối tới waypoint.

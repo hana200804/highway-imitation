@@ -112,7 +112,7 @@ Các probe Windows và WSL2 cung cấp ước lượng thông lượng. Lần ch
 nhận 620 s và dung lượng `12M` từ `du -sh`. [Probe pixel](pixel-observation.md) ·
 [Báo cáo EXP-20](../results/pixels_v1.md)
 
-## EXP-21 — Thêm tốc độ hiện tại của ego (dự kiến)
+## EXP-21 — Thêm tốc độ hiện tại của ego
 
 Chạy từ thư mục gốc của checkout có `configs/model_pixels_speed.yaml` trên Colab CPU. Tái
 sử dụng thư mục `datasets/v1-pixels/` đầy đủ từ EXP-20, gồm các episode NPZ, `split.json` và
@@ -151,7 +151,7 @@ Tiêu chí thành công là ADE test trung bình qua ba seed nhỏ hơn **0,2199
 không đổi trên cùng split. Closed-loop dùng cùng mật độ và seed môi trường với EXP-20.
 Đối chiếu va chạm cùng quãng đường, fallback và tỷ lệ từ chối. [Mốc Phase 4](../results/open_loop_v1.md)
 
-## EXP-22 — Tăng số episode huấn luyện (dự kiến)
+## EXP-22 — Tăng số episode huấn luyện
 
 Chạy khối này sau EXP-21 trong cùng phiên Colab CPU High-RAM 8 vCPU, với cùng checkout,
 `.venv` và dữ liệu EXP-20. Collector thử 1.000 seed từ 0 đến 999 với 4 tiến trình.
