@@ -7,6 +7,7 @@ from torch import Tensor, nn
 
 from hwil.config import Config
 from hwil.language import WordTokenizer
+from hwil.models_pixels import PixelHistoryEncoder
 
 _VEHICLE_FEATURES = 6
 _WAYPOINT_COORDINATES = 2
@@ -147,7 +148,27 @@ class CausalTransformerPolicy(nn.Module):
         return predictions.unflatten(-1, (self.prediction_steps, _WAYPOINT_COORDINATES))
 
 
-def build_model(config: Config) -> MLPPolicy | CausalTransformerPolicy:
+class PixelPolicy(nn.Module):
+    """Predict ego-frame waypoints from a causal history of grayscale frames."""
+
+    def __init__(self, *, history_frames: int, prediction_steps: int, d_model: int) -> None:
+        super().__init__()
+        self.prediction_steps = prediction_steps
+        self.encoder = PixelHistoryEncoder(history_frames=history_frames, d_model=d_model)
+        self.waypoint_head = nn.Linear(d_model, prediction_steps * _WAYPOINT_COORDINATES)
+
+    def forward(self, batch: Mapping[str, Tensor]) -> Tensor:
+        frames = batch.get("pixels")
+        if frames is None:
+            raise ValueError("PixelPolicy requires a pixels history in the batch")
+        predictions = self.waypoint_head(self.encoder(frames))
+        return predictions.unflatten(-1, (self.prediction_steps, _WAYPOINT_COORDINATES))
+
+
+type WaypointPolicy = MLPPolicy | CausalTransformerPolicy | PixelPolicy
+
+
+def build_model(config: Config) -> WaypointPolicy:
     """Build a policy from the model settings and shared sequence dimensions."""
     settings = dict(config["model"])
     model_type = settings.pop("type")
@@ -156,6 +177,12 @@ def build_model(config: Config) -> MLPPolicy | CausalTransformerPolicy:
         return MLPPolicy(prediction_steps=sequence["prediction_steps"], **settings)
     if model_type == "transformer":
         return CausalTransformerPolicy(
+            history_frames=sequence["history_frames"],
+            prediction_steps=sequence["prediction_steps"],
+            **settings,
+        )
+    if model_type == "pixels":
+        return PixelPolicy(
             history_frames=sequence["history_frames"],
             prediction_steps=sequence["prediction_steps"],
             **settings,
