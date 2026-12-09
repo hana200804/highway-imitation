@@ -48,7 +48,7 @@ Tính chống rò rỉ được khóa chặt ở ba lớp:
 | Chiếu tuyến tính | `Linear(1024, 64)` (`d_model=64`) | `(B, 64)` | Embedding khớp đầu vào của `waypoint_head` |
 | Đầu dự đoán | `waypoint_head` (`Linear(64, 20)`) + `unflatten` | `(B, 10, 2)` | Dùng chung cấu trúc đầu ra với Phase 4 |
 
-Riêng `PixelHistoryEncoder` có `72.256` tham số; khi nối với `waypoint_head` (`1.300` tham số), tổng quy mô là `73.556` tham số — gần tương đương mốc `CausalTransformerPolicy` Phase 4 (`72.340` tham số trong [`results/open_loop_v1.md`](../../results/open_loop_v1.md)). Việc tích hợp hoàn chỉnh policy ảnh vào `build_model` và các script huấn luyện/đánh giá thuộc bước tiếp theo của Phase 10.
+Riêng `PixelHistoryEncoder` có `72.256` tham số. Khi nối với `waypoint_head` (`1.300` tham số), tổng quy mô là `73.556` tham số, gần tương đương mốc `CausalTransformerPolicy` Phase 4 (`72.340` tham số). [Open-loop Phase 4](../../results/open_loop_v1.md)
 
 ## Bẫy render không màn hình và lý do chạy trên Colab
 
@@ -56,7 +56,7 @@ Dù khởi tạo môi trường với `render_mode=None`, `GrayscaleObservation`
 - **`SDL_VIDEODRIVER=dummy` trả ảnh toàn số 0:** khi đặt `dummy`, `EnvViewer` chuyển `enabled=False` và im lặng trả mảng đen hoàn toàn mà không báo lỗi. Ngoài ra, biến môi trường `OFFSCREEN_RENDERING` đã bị `AbstractEnv.configure()` bỏ qua ở phiên bản này.
 - **Khác biệt giữa Windows và Linux headless:** trên Windows, phải để trống `SDL_VIDEODRIVER` để pygame dùng driver `windows` trên bề mặt bộ nhớ mà không mở cửa sổ (đặt `offscreen` trên Windows sẽ báo lỗi `offscreen not available`). Ngược lại, trên Linux không màn hình như WSL2 hay Google Colab (không có `DISPLAY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`), cần đặt `SDL_VIDEODRIVER=offscreen` **trước khi** khởi tạo SDL/pygame. Cả hai cách cấu hình đúng đều tạo khung ảnh thật với giá trị pixel trong khoảng `59–254`, thay đổi sau mỗi `step()`. Trước khi chạy dữ liệu lớn trên Colab, cần chạy đoạn probe kiểm tra `np.ptp(next_obs[-1]) > 0`, khung cuối thay đổi sau một bước và `next_obs[:-1] == start[1:]`.
 
-Lượt thu thập và huấn luyện chính của Phase 10 dự kiến chạy trên Colab vì chi phí render và huấn luyện ảnh vượt ngân sách ~20 phút mỗi lượt trên CPU cục bộ:
+Các lượt thu thập và huấn luyện chính của Phase 10 chạy trên Colab vì chi phí render và huấn luyện ảnh vượt ngân sách khoảng 20 phút mỗi lượt trên CPU cục bộ.
 - Tập `v1` gồm `264` episode và `39.600` khung ([`results/data_v1_stats.md`](../../results/data_v1_stats.md)). Với thông lượng `GrayscaleObservation` `160×64` đo được là `10,31` bước/s trên Windows (`4,494` ms/observe) và `16,04` bước/s trên WSL2 (`2,635` ms/observe), riêng phần mô phỏng và render ước tính mất khoảng `41–64` phút với một worker (`21–32` phút nếu chạy song song hai worker giữ nguyên thông lượng), chưa tính thời gian `reset`, trích xuất trạng thái, nén và ghi đĩa.
 - Lưu `39.600` khung `uint8` `160×64` cần khoảng `387` MiB pixel thô. Chọn `160×64` (`scaling=1.5`) thay vì `320×128` (`scaling=3.0`) giữ nguyên vùng quan sát `~106,7 × 42,7` m, giảm bốn lần dung lượng lưu trữ và giảm `1,023` ms thời gian `observe()` trên Windows (`4,494` so với `5,517` ms).
 - Kết hợp thu thập dữ liệu ảnh, huấn luyện CNN qua ba seed trên `25.160` cửa sổ `(5, 64, 160)` và đánh giá closed-loop có render trên nhiều episode phù hợp với runtime nhiều vCPU/GPU trên Colab (tương tự `EXP-18` và `EXP-19` trong [`docs/EXPERIMENTS.md`](../EXPERIMENTS.md)).
@@ -88,6 +88,16 @@ Kết quả chỉ dùng ảnh là âm tính. ADE/FDE kiểm thử qua ba seed l�
 EXP-21 bổ sung một giá trị tốc độ ego ở khung cuối. Trên cùng test v1, ADE giảm xuống **0,1710 ± 0,0040 m**, vượt mốc vận tốc không đổi. Fallback giảm xuống **7,66 ± 4,03%** ở `normal` và **6,27 ± 3,70%** ở `dense`. Va chạm vẫn cao, lần lượt **35,33 ± 18,15%** và **77,00 ± 12,17%**. [Báo cáo EXP-21](../../results/pixels_speed_v1.md)
 
 EXP-22 tăng dữ liệu lên 1.000 episode và giữ đầu vào chỉ ảnh. ADE đạt **0,2888 ± 0,0158 m** trên test v1 và **0,2609 ± 0,0131 m** trên test v2. Kết quả trên cùng test v1 cho thấy tốc độ hiện tại của ego đem lại mức cải thiện lớn hơn tăng dữ liệu. Colab thu hồi runtime giữa lượt closed-loop đầu. Lượt đánh giá hoàn chỉnh chạy lại với cùng commit và checkpoint cho tỷ lệ va chạm **19,67 ± 4,16%** ở `normal` và **60,67 ± 8,39%** ở `dense`. [Báo cáo EXP-22](../../results/pixels_v2.md)
+
+EXP-23 kết hợp tốc độ ego với tập v2. ADE của CNN giảm xuống **0,16076 ± 0,00049 m** trên test v1 và **0,14161 ± 0,00099 m** trên test v2. Mốc Transformer Phase 4 là **0,1332 m** trên test v1. Va chạm đạt **41,00 ± 19,08%** ở `normal` và **80,00 ± 18,03%** ở `dense`. Mức giảm ADE chưa đi kèm cải thiện closed-loop. [Báo cáo EXP-23](../../results/pixels_speed_v2.md)
+
+EXP-24 thêm chỉ dẫn vào CNN có tốc độ. Trên nhóm thao tác test, ADE với lệnh đúng là **1,0809 m**, thấp hơn **2,1375 m** với lệnh ngẫu nhiên và **6,9019 m** với lệnh rỗng. Trong closed-loop, cả ba chế độ đạt **40/100** chỉ dẫn và **20/80** thao tác, với **p = 1** ở cả hai phép McNemar. Lớp an toàn từ chối **2.450/2.450** dự đoán ở mỗi chế độ. Từ bước suy luận đầu tiên, phanh dự phòng điều khiển xe. [Báo cáo EXP-24](../../results/language_pixels_v2.md)
+
+## Kết luận Phase 10
+
+Tốc độ ego là đầu vào mang lại mức giảm ADE lớn nhất trên cùng test v1. Tăng số episode với đầu vào chỉ ảnh giúp giảm sai số, song vẫn chưa vượt mốc vận tốc không đổi. Kết hợp tốc độ với tập lớn hơn cải thiện ADE thêm và vẫn còn khoảng cách với Transformer kinematics. Thí nghiệm ngôn ngữ cho thấy waypoint phản ứng với chỉ dẫn trong open-loop. Để biến thay đổi đó thành hành vi lái, waypoint cần qua được lớp an toàn.
+
+**Hướng nghiên cứu tiếp theo.** Thử encoder thị giác và ngôn ngữ tiền huấn luyện như CLIP hoặc SigLIP, tái cân bằng nhãn huấn luyện và báo kết quả riêng cho từng thao tác hiếm. Theo dõi tỷ lệ waypoint khả thi và lý do fallback. Sau khi có policy ảnh tạo được waypoint khả thi ổn định, thử DAgger trên ảnh để bổ sung trạng thái do chính policy gặp trong closed-loop.
 
 ## Năm câu hỏi phỏng vấn
 
