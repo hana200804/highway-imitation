@@ -79,10 +79,11 @@ Vì kinematics cung cấp tọa độ và vận tốc chính xác tuyệt đối
 
 ## Kết quả
 
-> [!NOTE]
-> **Chưa có kết quả thực nghiệm Phase 10.** Các số liệu thu thập dữ liệu ảnh, huấn luyện CNN và đánh giá open-loop/closed-loop so với mốc Phase 4 chưa tồn tại và sẽ được bổ sung vào mục này (đồng thời ghi nhận đầy đủ trong [`docs/EXPERIMENTS.md`](../EXPERIMENTS.md) và `results/`) sau khi hoàn tất lượt chạy trên Colab.
+EXP-20 chạy xong trên Colab CPU High-RAM với `SDL_VIDEODRIVER=offscreen`. Kiểm tra ảnh mất 10 s, thu thập mất 620 s và chia tập mất 3 s. `split.json` có cùng SHA-256 với Phase 4. Huấn luyện ba seed song song mất 1080 s, đánh giá open-loop mất 18 s và harness closed-loop xử lý 800 episode trong 1371,18 s với 6 tiến trình.
 
-Hiện tại, repo mới hoàn tất và kiểm thử phần chuẩn bị cho Phase 10: cấu hình [`configs/pixels.yaml`](../../configs/pixels.yaml), hàm nạp cấu hình và cắt lịch sử nhân quả trong [`src/hwil/pixels.py`](../../src/hwil/pixels.py), bộ mã hóa `PixelHistoryEncoder` trong [`src/hwil/models_pixels.py`](../../src/hwil/models_pixels.py), bộ kiểm thử [`tests/test_pixels.py`](../../tests/test_pixels.py) và các phép đo thông lượng/driver SDL trên Windows và WSL2 trong [`docs/pixel-observation.md`](../pixel-observation.md).
+Kết quả chỉ dùng ảnh là âm tính. ADE/FDE kiểm thử qua ba seed là **0,3879 ± 0,0312 / 0,7335 ± 0,0648 m**, so với **0,2199 / 0,4967 m** của mốc vận tốc không đổi và **0,1332 ± 0,0121 / 0,2801 ± 0,0281 m** của Transformer Phase 4.
+
+Ở `normal`, Pixel CNN có tỷ lệ va chạm 22,33 ± 4,73% và đi được 411,67 ± 52,70 m. Transformer đạt 32,33 ± 27,65% và 521,89 ± 63,04 m. Pixel CNN dùng fallback ở 41,76 ± 11,76% số bước và lớp an toàn từ chối 43,95 ± 12,23% số dự đoán. Lớp an toàn đã đảm nhận phần đáng kể việc điều khiển xe. Ở `dense`, CNN va chạm 67,67 ± 11,15% và đi được 246,39 ± 13,07 m, so với 68,33 ± 19,50% và 315,86 ± 80,81 m của Transformer. [Báo cáo và lệnh tái lập EXP-20](../../results/pixels_v1.md) · [Nhật ký thí nghiệm](../EXPERIMENTS.md)
 
 ## Năm câu hỏi phỏng vấn
 
