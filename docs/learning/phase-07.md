@@ -43,6 +43,8 @@ Phase 7B giữ nguyên các checkpoint huấn luyện trên quỹ đạo chuyên
 
 Trong closed-loop, lệnh đúng đạt 32/100 lượt, gồm 20/20 giữ làn và 12/80 thao tác. Lệnh ngẫu nhiên đạt 31/100 và cũng đạt 12/80 thao tác. Lệnh đúng thực hiện được 4/15 lượt sang trái và 8/20 lượt giảm tốc. Cả bốn chế độ đạt 0 lượt sang phải và 0 lượt tăng tốc trong 2 s. Mô hình dùng thông tin lệnh rõ rệt trong dự đoán offline, còn mức tuân thủ khi tự lái cần được kiểm chứng trên nhiều checkpoint và kịch bản hơn.
 
+Lượt bổ sung EXP-18 cho phép tới 60 epoch vì hai seed ở lượt chính chọn epoch cuối 30/30. Early stopping dừng ở 28 / 42 / 36 epoch, ADE thao tác với lệnh đúng gần như không đổi (0,5894 so với 0,5921 m), và closed-loop đạt 18/80 thao tác với lệnh đúng so với 16/80 với lệnh ngẫu nhiên. Huấn luyện lâu hơn không giải quyết khoảng cách giữa open-loop và closed-loop. [Bảng so sánh](../../results/language_v1_e60.md)
+
 ## Năm câu hỏi phỏng vấn
 
 1. **Từ câu tiếng Anh tới mô hình đi qua những bước nào?** Tách từ, tra ID, đệm tối đa 12 vị trí, gắn mặt nạ và tạo embedding từ kèm vị trí. Prefix chỉ được đọc cùng các khung hợp lệ theo mặt nạ nhân quả.
