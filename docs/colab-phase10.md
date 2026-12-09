@@ -108,5 +108,38 @@ Với 39.600 khung `uint8` kích thước 160×64, riêng phần pixel chiếm k
 Ước lượng bảo thủ cho dữ liệu trên đĩa là khoảng 400 MiB, tính cả các mảng kinematics nếu NPZ
 nén được rất ít. Dự trù 1 GiB cho dữ liệu và kết quả Phase 10, rồi đo dung lượng thực tế bằng
 `du -sh "$HWIL_DATA_ROOT/datasets/v1-pixels"` ngay sau thu thập.
-Các probe Windows và WSL2 chỉ cung cấp ước lượng thông lượng. Thời gian và dung lượng NPZ
-trên Colab sẽ được lấy từ lần chạy chính. [Probe pixel](pixel-observation.md)
+Các probe Windows và WSL2 cung cấp ước lượng thông lượng. Lần chạy EXP-20 trên Colab ghi
+nhận 620 s và dung lượng `12M` từ `du -sh`. [Probe pixel](pixel-observation.md) ·
+[Báo cáo EXP-20](../results/pixels_v1.md)
+
+## EXP-21 — Thêm tốc độ hiện tại của ego (dự kiến)
+
+Chạy từ thư mục gốc của checkout có `configs/model_pixels_speed.yaml` trên Colab CPU. Tái
+sử dụng thư mục `datasets/v1-pixels/` đầy đủ từ EXP-20, gồm các episode NPZ, `split.json` và
+`normalizer.json`. Mô hình lấy một giá trị tốc độ tại khung cuối của cửa sổ ảnh, chuẩn hóa
+bằng trung bình và độ lệch chuẩn tính trên các khung neo của tập train, rồi ghép vào embedding
+CNN trước đầu dự đoán waypoint. Checkpoint lưu thống kê tốc độ cùng trọng số để open-loop và
+closed-loop dùng cùng phép chuẩn hóa. [Báo cáo EXP-20](../results/pixels_v1.md)
+
+```bash
+set -euo pipefail
+export HWIL_DATA_ROOT=/content/hwil-phase10 SDL_VIDEODRIVER=offscreen MPLBACKEND=Agg
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+
+for seed in 0 1 2; do
+  .venv/bin/python scripts/train.py --config configs/model_pixels_speed.yaml --seed "$seed"
+done
+
+for seed in 0 1 2; do
+  run="$HWIL_DATA_ROOT/runs/pixels_speed/seed${seed}"
+  .venv/bin/python scripts/eval_open_loop.py --checkpoint "$run/best.pt" \
+    | tee "$run/open_loop.json"
+done
+
+.venv/bin/python scripts/eval_closed_loop.py --config configs/eval_closed_loop_pixels_speed.yaml \
+  --results-dir "$HWIL_DATA_ROOT/eval/phase10-speed-summary"
+```
+
+Tiêu chí thành công là ADE test trung bình qua ba seed nhỏ hơn **0,2199 m**, mốc vận tốc
+không đổi trên cùng split. Closed-loop dùng cùng mật độ và seed môi trường với EXP-20.
+Đối chiếu va chạm cùng quãng đường, fallback và tỷ lệ từ chối. [Mốc Phase 4](../results/open_loop_v1.md)
