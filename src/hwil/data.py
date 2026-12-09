@@ -20,7 +20,7 @@ from highway_env.vehicle.behavior import IDMVehicle
 from highway_env.vehicle.controller import ControlledVehicle
 
 from hwil.config import Config, git_provenance, load_inherited_config
-from hwil.pixels import load_pixel_config
+from hwil.pixels import latest_pixel_frame, load_pixel_config
 
 EVAL_SEED_START = 100_000
 
@@ -135,9 +135,9 @@ def collect_episode(config: Config, seed: int) -> Episode:
 
         while True:
             observation, _, terminated, truncated, _ = rollout.step(idle)
-            frame = capture_world_frame(env, neighbor_count)
             if record_pixels:
-                pixel_rows.append(observation[-1].copy())
+                pixel_rows.append(latest_pixel_frame(observation))
+            frame = capture_world_frame(env, neighbor_count)
             timestamps.append(env.steps / sim_hz)
             ego_rows.append(frame.ego)
             lanes.append(expert.lane_index[2])

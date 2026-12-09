@@ -55,6 +55,7 @@ PY
 
 Lần kiểm tra đầu chạy một episode IDM/MOBIL trong bộ nhớ với seed 0. Lần thu thập chính
 dùng seed 0–263 và 4 tiến trình, kế thừa thời lượng 30 giây và tần số policy 5 Hz từ v1.
+Collector và harness closed-loop dừng ngay nếu ảnh mới nhất trống hoặc chỉ có một mức xám.
 Split theo episode dùng tỷ lệ 70/15/15, seed 42 và dự kiến có 185/40/39 episode nếu giữ đủ
 264 episode như v1. Kiểm tra SHA-256 chấp nhận cả LF và CRLF để đối chiếu thứ tự episode với
 Phase 4. Thống kê chuẩn hóa được khớp trên train và tiếp tục dùng các trường kinematics cùng

@@ -195,6 +195,10 @@ def test_online_speed_input_is_aligned_with_latest_post_step_image():
         env.vehicle.speed = 20.0 + step
         observation = np.zeros((k, 8, 4), dtype=np.uint8)
         observation[-1] = step
+        if step == 2:
+            with pytest.raises(ValueError, match="constant grayscale frame"):
+                driver._input_batch(env, step, observation)
+        observation[-1, 0, 0] = step + 1
         batch = driver._input_batch(env, step, observation)
         if step == 1:
             assert batch is None
@@ -297,6 +301,17 @@ def test_pixel_collection_saves_one_post_step_frame_without_changing_expert(gray
     assert len(grayscale_frames) == 4  # Constructor reset, seeded reset, two steps.
     assert np.ptp(pixels["pixels"], axis=(1, 2)).all()
     np.testing.assert_array_equal(pixels["pixels"], grayscale_frames[2:])
+
+
+@pytest.mark.smoke
+def test_pixel_collection_rejects_black_frames(grayscale_frames, monkeypatch):
+    observe = GrayscaleObservation.observe
+    monkeypatch.setattr(GrayscaleObservation, "observe", lambda env: np.zeros_like(observe(env)))
+    config = load_data_config(CONFIGS / "data_pixels_v1.yaml")
+    config["env"]["config"].update(duration=0.4, vehicles_count=2)
+
+    with pytest.raises(ValueError, match="constant grayscale frame"):
+        collect_episode(config, seed=3)
 
 
 @pytest.mark.smoke
