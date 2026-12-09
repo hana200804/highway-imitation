@@ -102,7 +102,7 @@ từ chối với bảng đã lưu. [Open-loop Phase 4](../results/open_loop_v1.
 | `datasets/v1-pixels/splits/` | `split.json` và `normalizer.json` |
 | `runs/pixels/seed{0,1,2}/` | `best.pt`, `config.yaml`, `metrics.csv`, `final_metrics.json`, `open_loop.json` |
 | `eval/closed_loop_v1-pixels_<UTC>/` | `config.yaml`, `episodes.csv`, `wall_clock_seconds.txt` |
-| `eval/phase10-summary/` | `closed_loop_v1-pixels.csv`, báo cáo Markdown và biểu đồ PNG trong `figures/` |
+| `eval/phase10-summary/` | `closed_loop_v1-pixels_expert-pixels.csv`, báo cáo Markdown và biểu đồ PNG trong `figures/` |
 
 Với 39.600 khung `uint8` kích thước 160×64, riêng phần pixel chiếm khoảng 387 MiB trước khi nén.
 Ước lượng bảo thủ cho dữ liệu trên đĩa là khoảng 400 MiB, tính cả các mảng kinematics nếu NPZ

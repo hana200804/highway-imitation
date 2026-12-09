@@ -26,22 +26,25 @@ def main() -> None:
     data_root = resolve_data_root()
     config = load_training_config(args.config, {"seed": args.seed})
     model_type = config["model"]["type"]
+    run_name = model_type
+    if config["model"].get("language"):
+        run_name = f"{model_type}_language_{config['data']['version']}"
+    run_dir = (args.runs_dir or data_root / "runs") / run_name / f"seed{args.seed}"
+    if run_dir.exists():
+        raise FileExistsError(f"Training run already exists: {run_dir}")
+
     config["dataset"].update(batch_size=config["train"]["batch_size"], loader_seed=args.seed)
     torch.set_num_threads(config["train"]["num_threads"])
     loaders = make_dataloaders(config, data_root=data_root)
     dataset = loaders["train"].dataset
     normalizer = dataset.normalizer
-    run_name = model_type
     if isinstance(dataset, LanguageWindowDataset):
         config["model"].update(
             instruction_vocab_size=dataset.tokenizer.vocab_size,
             instruction_max_length=dataset.tokenizer.max_length,
         )
         config["language"]["annotations"] = dataset.language_config
-        run_name = f"{model_type}_language_{config['data']['version']}"
-    run_dir = (args.runs_dir or data_root / "runs") / run_name / f"seed{args.seed}"
-    if args.runs_dir is not None:
-        run_dir.mkdir(parents=True, exist_ok=False)
+    run_dir.mkdir(parents=True, exist_ok=False)
 
     started = perf_counter()
     path = train(

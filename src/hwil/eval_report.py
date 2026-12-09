@@ -103,6 +103,9 @@ def write_report(
     summary = summarize_episodes(episodes)
     version = config["data"]["version"]
     report = f"closed_loop_{version}"
+    policies = {row["policy"] for row in summary}
+    if policies != set(POLICIES):
+        report += "_" + "-".join(sorted(policies))
     results_dir.mkdir(parents=True, exist_ok=True)
     with (results_dir / f"{report}.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(summary[0]), lineterminator="\n")
