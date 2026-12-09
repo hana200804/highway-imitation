@@ -763,7 +763,18 @@ def build_splits_and_normalizer(
     kept = kept_episode_entries(metadata)
     episode_ids = [entry["episode_id"] for entry in kept]
 
-    split = split_episodes(episode_ids, fractions=fractions, seed=split_seed)
+    reference_version = ds_cfg.get("preserve_splits_from")
+    reference_path = (
+        root / "datasets" / reference_version / "splits" / "split.json"
+        if reference_version is not None
+        else None
+    )
+    split = split_episodes(
+        episode_ids,
+        fractions=fractions,
+        seed=split_seed,
+        preserve=load_split(reference_path) if reference_path is not None else None,
+    )
     assert_episode_files_disjoint(dataset_dir, split)
 
     splits_dir = dataset_dir / "splits"
@@ -804,6 +815,11 @@ def build_splits_and_normalizer(
         "window_counts": window_counts,
         "total_episodes": sum(episode_counts.values()),
         "total_windows": sum(window_counts.values()),
+        **(
+            {"reference_split_sha256": compute_file_sha256(reference_path)}
+            if reference_path is not None
+            else {}
+        ),
     }
 
 

@@ -160,6 +160,8 @@ def split_episodes(
     episode_ids: Iterable[EpisodeId],
     fractions: Sequence[float] = (0.7, 0.15, 0.15),
     seed: int = 0,
+    *,
+    preserve: Mapping[str, Sequence[EpisodeId]] | None = None,
 ) -> EpisodeSplit:
     """Deterministically partition ``episode_ids`` into ``train``, ``val``, and ``test``.
 
@@ -172,32 +174,46 @@ def split_episodes(
 
     Shuffling uses an isolated ``numpy.random.default_rng(seed)`` instance so global RNG
     state is neither read nor mutated.
+
+    If ``preserve`` is provided, keep its episodes in their original splits and shuffle
+    the remaining episodes into the quota slots.
     """
     if isinstance(episode_ids, (str, bytes)):
         raise ValueError("episode_ids must be an iterable of episode IDs, not a string")
     ids = [_normalize_episode_id(ep_id) for ep_id in episode_ids]
     if not ids:
         raise ValueError("episode_ids must not be empty")
-    if len({_episode_key(item) for item in ids}) != len(ids):
+    ids_by_key = {_episode_key(item): item for item in ids}
+    if len(ids_by_key) != len(ids):
         raise ValueError("episode_ids must contain unique episode IDs")
 
     validated_fractions = _validate_fractions(fractions)
     validated_seed = _validate_seed(seed)
-    n_train, n_val, _ = _compute_split_sizes(len(ids), validated_fractions)
+    sizes = _compute_split_sizes(len(ids), validated_fractions)
+    partitions: dict[str, list[EpisodeId]] = {name: [] for name in SPLIT_NAMES}
+    if preserve is not None:
+        assert_no_leakage(preserve)
+        reserved = {_episode_key(item) for items in preserve.values() for item in items}
+        if not reserved <= ids_by_key.keys():
+            raise ValueError("Preserved episode IDs are missing from the expanded dataset")
+        partitions = {
+            name: [ids_by_key[_episode_key(item)] for item in preserve[name]]
+            for name in SPLIT_NAMES
+        }
+        ids = [item for item in ids if _episode_key(item) not in reserved]
 
     rng = np.random.default_rng(validated_seed)
     permutation = rng.permutation(len(ids))
     shuffled = [ids[int(idx)] for idx in permutation]
 
-    result = EpisodeSplit(
-        {
-            "train": shuffled[:n_train],
-            "val": shuffled[n_train : n_train + n_val],
-            "test": shuffled[n_train + n_val :],
-        },
-        seed=validated_seed,
-        fractions=validated_fractions,
-    )
+    start = 0
+    for name, size in zip(SPLIT_NAMES, sizes, strict=True):
+        slots = size - len(partitions[name])
+        if slots < 0:
+            raise ValueError(f"Preserved episodes exceed the {name!r} split quota")
+        partitions[name].extend(shuffled[start : start + slots])
+        start += slots
+    result = EpisodeSplit(partitions, seed=validated_seed, fractions=validated_fractions)
     assert_no_leakage(result)
     return result
 

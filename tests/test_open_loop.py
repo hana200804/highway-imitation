@@ -10,12 +10,12 @@ import pytest
 import torch
 import yaml
 
-from hwil.dataset import build_splits_and_normalizer, load_dataset_config
+from hwil.dataset import build_splits_and_normalizer, compute_file_sha256, load_dataset_config
 from hwil.eval import load_eval_config
 from hwil.models import MLPPolicy, PixelPolicy
-from hwil.open_loop import ConstantVelocityPolicy
+from hwil.open_loop import ConstantVelocityPolicy, score_checkpoint
 from hwil.pixels import PIXEL_POLICY_TYPES, PIXEL_SPEED_POLICY
-from hwil.split import load_split, parse_episode_int_id
+from hwil.split import load_split, parse_episode_int_id, save_split
 from hwil.train import load_checkpoint
 from scripts.eval_closed_loop import _validate_checkpoints
 
@@ -36,18 +36,25 @@ def test_constant_velocity_uses_latest_ego_frame_velocity():
 
 
 @pytest.mark.parametrize(
-    ("model_type", "version", "model_class"),
+    ("model_name", "version", "model_class"),
     [
         ("mlp", "v1", MLPPolicy),
         ("pixels", "v1-pixels", PixelPolicy),
         ("pixels_speed", "v1-pixels", PixelPolicy),
+        ("pixels_v2", "v2-pixels", PixelPolicy),
     ],
 )
-def test_train_and_evaluate_cli_on_four_episodes(tmp_path, model_type, version, model_class):
+def test_train_and_evaluate_cli_on_four_episodes(tmp_path, model_name, version, model_class):
+    expanded = version == "v2-pixels"
+    model_type = "pixels" if expanded else model_name
     data_root = tmp_path / "data"
     version_dir = data_root / "datasets" / version
     version_dir.mkdir(parents=True)
-    dataset_config = "dataset_v1.yaml" if model_type == "mlp" else "dataset_pixels_v1.yaml"
+    dataset_config = {
+        "v1": "dataset_v1.yaml",
+        "v1-pixels": "dataset_pixels_v1.yaml",
+        "v2-pixels": "dataset_pixels_v2.yaml",
+    }[version]
     config = load_dataset_config(ROOT / "configs" / dataset_config)
     config["dataset"]["fractions"] = [0.5, 0.25, 0.25]
     episodes = []
@@ -74,12 +81,21 @@ def test_train_and_evaluate_cli_on_four_episodes(tmp_path, model_type, version, 
         )
         episodes.append({"episode_id": episode_id, "file": filename})
     (version_dir / "metadata.json").write_text(json.dumps({"episodes": episodes}), encoding="utf-8")
+    if expanded:
+        reference_dir = data_root / "datasets" / "v1-pixels"
+        reference_split = {
+            name: [entry["episode_id"]]
+            for name, entry in zip(("train", "val", "test"), episodes[:3], strict=True)
+        }
+        reference_path = save_split(reference_split, reference_dir / "splits" / "split.json")
+        for entry in episodes[:3]:
+            (reference_dir / entry["file"]).write_bytes((version_dir / entry["file"]).read_bytes())
     split_info = build_splits_and_normalizer(config, data_root=data_root)
     model_config = tmp_path / "small.yaml"
     model_config.write_text(
         yaml.safe_dump(
             {
-                "extends": str(ROOT / "configs" / f"model_{model_type}.yaml"),
+                "extends": str(ROOT / "configs" / f"model_{model_name}.yaml"),
                 "train": {"epochs": 2, "batch_size": 4, "num_threads": 1},
             }
         ),
@@ -98,8 +114,13 @@ def test_train_and_evaluate_cli_on_four_episodes(tmp_path, model_type, version, 
         )
         return json.loads(result.stdout)
 
-    result = run("train.py", "--config", str(model_config), "--seed", "2")
-    run_dir = data_root / "runs" / model_type / "seed2"
+    runs_dir = data_root / "runs"
+    args = ["--config", str(model_config), "--seed", "2"]
+    if expanded:
+        runs_dir /= "phase10-v2"
+        args.extend(("--runs-dir", str(runs_dir)))
+    result = run("train.py", *args)
+    run_dir = runs_dir / model_type / "seed2"
     checkpoint_path = run_dir / "best.pt"
     model, checkpoint = load_checkpoint(checkpoint_path)
     assert isinstance(model, model_class)
@@ -118,7 +139,7 @@ def test_train_and_evaluate_cli_on_four_episodes(tmp_path, model_type, version, 
         assert len(list(csv.DictReader(stream))) == 2
 
     if model_type in PIXEL_POLICY_TYPES:
-        evaluation = load_eval_config(ROOT / "configs" / f"eval_closed_loop_{model_type}.yaml")
+        evaluation = load_eval_config(ROOT / "configs" / f"eval_closed_loop_{model_name}.yaml")
         evaluation["evaluation"]["training_seeds"] = [2]
         assert evaluation["evaluation"]["policies"] == ["expert", model_type]
         provenance = _validate_checkpoints(evaluation, data_root, version_dir, (model_type,))
@@ -136,3 +157,20 @@ def test_train_and_evaluate_cli_on_four_episodes(tmp_path, model_type, version, 
     Path(split_info["normalizer_path"]).unlink()
     reproduced = run("eval_open_loop.py", "--checkpoint", str(checkpoint_path))
     assert reproduced == pytest.approx({k: result[k] for k in reproduced}, abs=0, rel=0)
+
+    if expanded:
+        paired = run(
+            "eval_open_loop.py",
+            "--checkpoint", str(checkpoint_path),
+            "--test-data-version", "v1-pixels",
+        )
+        assert paired == {
+            "test_data_version": "v1-pixels",
+            "test_split_file_sha256": compute_file_sha256(reference_path),
+            "test_ade_m": reproduced["test_ade_m"],
+            "test_fde_m": reproduced["test_fde_m"],
+        }
+        leaked_split = {**reference_split, "train": [], "test": reference_split["train"]}
+        save_split(leaked_split, reference_path)
+        with pytest.raises(ValueError, match="must all be in the checkpoint's test split"):
+            score_checkpoint(checkpoint_path, data_root, test_data_version="v1-pixels")

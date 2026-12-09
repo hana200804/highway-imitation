@@ -23,8 +23,9 @@ REPO_DIR = Path(__file__).resolve().parents[1]
 type Job = tuple[str, str, int | None, int]
 
 
-def _checkpoint_path(data_root: Path, policy: str, seed: int) -> Path:
-    return data_root / "runs" / policy / f"seed{seed}" / "best.pt"
+def _checkpoint_path(config: Config, data_root: Path, policy: str, seed: int) -> Path:
+    runs_subdir = config["evaluation"].get("runs_subdir", "")
+    return data_root / "runs" / runs_subdir / policy / f"seed{seed}" / "best.pt"
 
 
 def _validate_checkpoints(
@@ -37,7 +38,7 @@ def _validate_checkpoints(
         if policy == "expert":
             continue
         for seed in config["evaluation"]["training_seeds"]:
-            path = _checkpoint_path(data_root, policy, seed)
+            path = _checkpoint_path(config, data_root, policy, seed)
             checkpoint = torch.load(path, map_location="cpu", weights_only=True)
             run = checkpoint["run_config"]
             if (
@@ -75,7 +76,7 @@ def _run_job(config: Config, data_root: Path, job: Job) -> Config:
     learned = None
     if training_seed is not None:
         env = {**env, "config": {**env["config"], "action": config["learned_action"]}}
-        learned = _load_policy(_checkpoint_path(data_root, policy, training_seed))
+        learned = _load_policy(_checkpoint_path(config, data_root, policy, training_seed))
     metrics = evaluate_episode({**config, "env": env}, seed, learned)
     return {
         "traffic": traffic,
