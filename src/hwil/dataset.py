@@ -778,7 +778,13 @@ def build_splits_and_normalizer(
     assert_episode_files_disjoint(dataset_dir, split)
 
     splits_dir = dataset_dir / "splits"
-    split_path = save_split(split, splits_dir / "split.json")
+    reference_sha256 = compute_file_sha256(reference_path) if reference_path is not None else None
+    split_path = save_split(
+        split,
+        splits_dir / "split.json",
+        preserve_splits_from=reference_version,
+        reference_split_sha256=reference_sha256,
+    )
     split_sha256 = compute_file_sha256(split_path)
 
     datasets = {
@@ -816,8 +822,8 @@ def build_splits_and_normalizer(
         "total_episodes": sum(episode_counts.values()),
         "total_windows": sum(window_counts.values()),
         **(
-            {"reference_split_sha256": compute_file_sha256(reference_path)}
-            if reference_path is not None
+            {"preserve_splits_from": reference_version, "reference_split_sha256": reference_sha256}
+            if reference_sha256 is not None
             else {}
         ),
     }

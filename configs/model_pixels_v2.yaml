@@ -1,3 +1,4 @@
 extends: model_pixels.yaml
 data:
   version: v2-pixels
+  episodes: 1000
