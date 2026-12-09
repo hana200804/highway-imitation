@@ -844,8 +844,7 @@ def make_dataloaders(
     observation = cfg.get("env", {}).get("config", {}).get("observation", {})
     model_type = cfg.get("model", {}).get("type")
     load_pixels = (
-        observation.get("type") == "GrayscaleObservation"
-        or model_type in PIXEL_POLICY_TYPES
+        observation.get("type") == "GrayscaleObservation" or model_type in PIXEL_POLICY_TYPES
     )
 
     dataset_dir = root / "datasets" / version
