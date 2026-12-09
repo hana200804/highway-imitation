@@ -126,9 +126,16 @@ set -euo pipefail
 export HWIL_DATA_ROOT=/content/hwil-phase10 SDL_VIDEODRIVER=offscreen MPLBACKEND=Agg
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 
+training_pids=()
 for seed in 0 1 2; do
-  .venv/bin/python scripts/train.py --config configs/model_pixels_speed.yaml --seed "$seed"
+  .venv/bin/python scripts/train.py --config configs/model_pixels_speed.yaml --seed "$seed" &
+  training_pids+=("$!")
 done
+training_status=0
+for pid in "${training_pids[@]}"; do
+  wait "$pid" || training_status=1
+done
+test "$training_status" -eq 0
 
 for seed in 0 1 2; do
   run="$HWIL_DATA_ROOT/runs/pixels_speed/seed${seed}"
@@ -143,3 +150,59 @@ done
 Tiêu chí thành công là ADE test trung bình qua ba seed nhỏ hơn **0,2199 m**, mốc vận tốc
 không đổi trên cùng split. Closed-loop dùng cùng mật độ và seed môi trường với EXP-20.
 Đối chiếu va chạm cùng quãng đường, fallback và tỷ lệ từ chối. [Mốc Phase 4](../results/open_loop_v1.md)
+
+## EXP-22 — Tăng số episode huấn luyện (dự kiến)
+
+Chạy khối này sau EXP-21 trong cùng phiên Colab CPU High-RAM 8 vCPU, với cùng checkout,
+`.venv` và dữ liệu EXP-20. Collector thử 1.000 seed từ 0 đến 999 với 4 tiến trình.
+Các seed 0–263 của `v1-pixels` nằm trong dải này, còn closed-loop dùng 100000–100099.
+Khi chia tập, giữ nguyên phân nhóm train/val/test của các episode v1 rồi dùng seed 42 để
+điền episode mới vào hạn ngạch 70/15/15, dự kiến 700/150/150 nếu giữ đủ 1.000 episode.
+Cấu hình huấn luyện giữ kiến trúc, đầu vào chỉ ảnh và siêu tham số của EXP-20.
+
+```bash
+set -euo pipefail
+export HWIL_DATA_ROOT=/content/hwil-phase10 SDL_VIDEODRIVER=offscreen MPLBACKEND=Agg
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+
+.venv/bin/python scripts/collect_expert.py --config configs/data_pixels_v2.yaml
+.venv/bin/python scripts/build_splits.py --config configs/dataset_pixels_v2.yaml
+
+runs="$HWIL_DATA_ROOT/runs/phase10-v2"
+training_pids=()
+for seed in 0 1 2; do
+  .venv/bin/python scripts/train.py --config configs/model_pixels_v2.yaml --seed "$seed" \
+    --runs-dir "$runs" &
+  training_pids+=("$!")
+done
+training_status=0
+for pid in "${training_pids[@]}"; do
+  wait "$pid" || training_status=1
+done
+test "$training_status" -eq 0
+
+for seed in 0 1 2; do
+  run="$runs/pixels/seed${seed}"
+  .venv/bin/python scripts/eval_open_loop.py --checkpoint "$run/best.pt" \
+    | tee "$run/open_loop.json"
+  .venv/bin/python scripts/eval_open_loop.py --checkpoint "$run/best.pt" \
+    --test-data-version v1-pixels | tee "$run/open_loop_v1_test.json"
+done
+
+.venv/bin/python scripts/eval_closed_loop.py --config configs/eval_closed_loop_pixels_v2.yaml \
+  --results-dir "$HWIL_DATA_ROOT/eval/phase10-v2-summary"
+```
+
+So sánh trực tiếp EXP-20/21/22 bằng ADE/FDE trên 39 episode test v1. Lệnh
+`--test-data-version v1-pixels` đọc NPZ gốc của v1, dùng thống kê chuẩn hóa trong checkpoint v2
+và xác nhận từng ID thuộc tập test của checkpoint. Báo riêng kết quả test v2 vì tập đó có thêm
+episode. Closed-loop tiếp tục dùng cùng mật độ và seed môi trường với EXP-20.
+
+Ước tính cho EXP-22 là khoảng 39 phút thu thập và 68 phút huấn luyện ba seed song song nếu
+thời gian mỗi episode hoặc mỗi epoch tăng tuyến tính với tập dữ liệu và số epoch tương đương.
+Các mốc đo từ EXP-20 là 620 s cho 264 episode với 4 tiến trình và 1080 s cho ba seed song song.
+Closed-loop có cùng 800 episode với 6 tiến trình, ngân sách khoảng 23 phút theo mốc 1371,18 s.
+Tổng dự trù khoảng 2 giờ 10 phút, cộng chia tập và open-loop. Thời gian thực tế phụ thuộc số
+episode được giữ, epoch dừng sớm và độ dài rollout. Chạy xong từng bước trước khi bắt đầu
+bước tiếp theo để ba lượt train, mỗi lượt hai luồng, dùng riêng phần CPU của pha huấn luyện.
+[Số đo EXP-20](../results/pixels_v1.md)

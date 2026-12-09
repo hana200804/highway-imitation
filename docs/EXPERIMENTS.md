@@ -47,6 +47,7 @@ Khi thêm một thí nghiệm mới vào phần **Nhật ký chi tiết** bên d
 | EXP-19 | 2026-12-09 | Cửa sổ phản hồi 2 s quá ngắn nên lệnh đúng không vượt lệnh ngẫu nhiên trong closed-loop. | `configs/eval_language_r4.yaml` (`e288827`), checkpoint seed 0 của EXP-12, Colab CPU | `v1` | Lệnh trong mục EXP-19. | Thao tác: lệnh đúng 33/80, ngẫu nhiên 13/80, prefix rỗng 4/80, Phase 4 1/80. McNemar p = 1,9 × 10⁻⁶. | Cửa sổ 2 s là nguyên nhân chính của khoảng cách open-loop/closed-loop ở EXP-13. |
 | EXP-20 | 2026-12-09 | Lịch sử ảnh xám góc nhìn từ trên xuống đủ để vượt mốc vận tốc không đổi. | `configs/model_pixels.yaml`, `configs/eval_closed_loop_pixels.yaml` (`54c55ee`, seed 0–2), Colab CPU | `v1-pixels` | [Lệnh chạy](../results/pixels_v1.md#nguồn-số-liệu-và-thời-gian-chạy) | ADE test 0,3879 ± 0,0312 m. Va chạm normal 22,33 ± 4,73%, dense 67,67 ± 11,15%. | Âm tính. ADE kém mốc 0,2199 m. Ở normal, quãng đường ngắn và fallback thường xuyên đi kèm tỷ lệ va chạm thấp hơn Transformer. |
 | EXP-21 | Dự kiến | Tốc độ xe chủ tại khung hiện tại giúp CNN vượt mốc vận tốc không đổi. | `configs/model_pixels_speed.yaml`, `configs/eval_closed_loop_pixels_speed.yaml`, seed 0–2, Colab CPU | `v1-pixels` | [Lệnh chạy](colab-phase10.md#exp-21--thêm-tốc-độ-hiện-tại-của-ego-dự-kiến) | Chưa chạy. | Tiêu chí thành công là ADE test trung bình qua ba seed < 0,2199 m. |
+| EXP-22 | Dự kiến | Tăng số episode giúp CNN chỉ dùng ảnh vượt mốc vận tốc không đổi. | `configs/model_pixels_v2.yaml`, `configs/eval_closed_loop_pixels_v2.yaml`, seed 0–2, Colab CPU | Train `v2-pixels`, so sánh trên test `v1-pixels`. | [Lệnh chạy](colab-phase10.md#exp-22--tăng-số-episode-huấn-luyện-dự-kiến) | Chưa chạy. | Đối chiếu EXP-21 và EXP-22 trên cùng tập test để phân biệt ảnh hưởng của số episode và tín hiệu tốc độ. |
 
 ## Nhật ký chi tiết
 
@@ -323,3 +324,15 @@ Bốn GIF có tổng dung lượng 1.153.068 byte. Trong lượt xuất trên Wi
 | **Lệnh chạy** | [Lệnh huấn luyện và đánh giá trên Colab](colab-phase10.md#exp-21--thêm-tốc-độ-hiện-tại-của-ego-dự-kiến) |
 | **Kết quả** | Chưa chạy. |
 | **Kết luận** | Tiêu chí thành công là ADE test trung bình qua ba seed nhỏ hơn mốc vận tốc không đổi 0,2199 m. |
+
+### EXP-22 — Kiểm tra ảnh hưởng của quy mô dữ liệu ảnh (dự kiến)
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | Dự kiến, chưa chạy. |
+| **Giả thuyết** | Số episode của EXP-20 có thể quá ít để huấn luyện CNN từ đầu. Tăng số episode với cùng kiến trúc và siêu tham số sẽ giảm ADE dù mô hình vẫn chỉ nhận ảnh. |
+| **Config** | `configs/data_pixels_v2.yaml`, `configs/dataset_pixels_v2.yaml`, `configs/model_pixels_v2.yaml` và `configs/eval_closed_loop_pixels_v2.yaml`. Seed huấn luyện 0–2, Colab CPU High-RAM 8 vCPU. |
+| **Phiên bản dữ liệu** | `v2-pixels` thử 1.000 seed thu thập, giữ phân nhóm train/val/test của v1 rồi bổ sung episode mới theo tỷ lệ 70/15/15. Dùng tập test gốc của `v1-pixels` để so cùng EXP-20/21 và báo riêng tập test v2. |
+| **Lệnh chạy** | [Lệnh thu thập, chia tập, huấn luyện và đánh giá trên Colab](colab-phase10.md#exp-22--tăng-số-episode-huấn-luyện-dự-kiến) |
+| **Kết quả** | Chưa chạy. |
+| **Kết luận** | Dùng cùng tiêu chí ADE trung bình qua ba seed < 0,2199 m trên test v1. Nếu chỉ EXP-22 vượt mốc, bằng chứng nghiêng về giới hạn số episode. Nếu chỉ EXP-21 vượt mốc, bằng chứng nghiêng về thiếu tín hiệu tốc độ. Nếu cả hai vượt mốc, cả hai thay đổi đều hữu ích trong thiết lập đã thử. Nếu cả hai chưa vượt mốc, hai thí nghiệm chưa xác định được giới hạn chính. |
