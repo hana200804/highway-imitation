@@ -1,0 +1,4 @@
+extends: eval_language_r4.yaml
+eval_config: eval_closed_loop_pixels_speed_v2.yaml
+model_type: pixels_speed
+baseline_runs_subdir: phase10-speed-v2

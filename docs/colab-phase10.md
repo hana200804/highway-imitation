@@ -301,3 +301,52 @@ Dự trù khoảng 2 giờ trên Colab CPU High-RAM 8 vCPU, gồm 90–100 phút
 2–4 phút open-loop và 22–28 phút closed-loop. Mốc tham chiếu là 5.566 s huấn luyện EXP-22
 cùng tập v2 và 1.309 s closed-loop EXP-21 cùng kiến trúc. Thời gian train thay đổi theo epoch
 dừng sớm. Các lệnh trên dùng bản sao dữ liệu đã có.
+
+## EXP-24 — Điều kiện hóa policy ảnh bằng chỉ dẫn
+
+Chạy sau EXP-23 để có checkpoint đối chứng cùng seed và cùng split. `v2-pixels` giữ phân
+nhóm của các episode chung với v1 và thêm episode mới. Script Phase 7 tạo lại nhãn từ làn
+và tốc độ đã có trong NPZ, bỏ qua mảng ảnh. Nhãn khớp theo ID episode và mốc `t` của từng
+cửa sổ. Cách diễn đạt test được giữ riêng, tokenizer chỉ học từ nhóm train. Từ tương lai của
+quỹ đạo chuyên gia chỉ dùng để suy ra nhãn oracle cho huấn luyện và open-loop. Khi chạy
+closed-loop, chỉ dẫn được phát ở bước suy luận đầu tiên. [Nhãn và tokenizer Phase 7](language.md)
+
+Policy dùng năm ảnh tới thời điểm hiện tại, tốc độ ego tại ảnh cuối và các token chỉ dẫn.
+Embedding từ được lấy trung bình trên token hợp lệ rồi kết hợp với embedding ảnh
+và tốc độ qua một lớp tuyến tính và ReLU. Giữ cách lấy mẫu lớp của Phase 7 với số mũ `0,5`.
+Kết quả open-loop báo ADE/FDE theo lớp cho cả bốn chế độ. Lệnh đúng dùng nhãn oracle nên
+phép so sánh này đo mức phụ thuộc vào chỉ dẫn. Closed-loop dùng checkpoint seed 0 và 100
+seed môi trường ở mật độ `normal`, cùng cửa sổ phản hồi 4 s và ngưỡng 1 m/s như EXP-19.
+Lệnh đến từ bước 6 sau năm ảnh hậu bước, đủ thời gian trước giới hạn episode 6 s. Báo tỷ lệ
+tuân thủ và va chạm, số lệnh bị từ chối và McNemar chính xác hai phía trên cặp thao tác hợp
+lệ, so lệnh đúng với lệnh ngẫu nhiên và lệnh rỗng. [Kết quả EXP-19](../results/language_v1_r4.md)
+
+```bash
+set -euo pipefail
+source /content/hwil-phase10-env.sh
+start_drive_sync
+runs="$HWIL_DATA_ROOT/runs/phase10-language-v2"
+summary="$HWIL_DATA_ROOT/eval/phase10-language-v2-summary"
+mkdir -p "$summary"
+for seed in 0 1 2; do
+  test -s "$HWIL_DATA_ROOT/runs/phase10-speed-v2/pixels_speed/seed${seed}/best.pt"
+done
+
+.venv/bin/python scripts/label_instructions.py --config configs/language_pixels_v2.yaml \
+  --report-path "$summary/language_v2-pixels_labels.md" | tee "$summary/label_metrics.json"
+time train_three_seeds configs/model_pixels_speed_language.yaml "$runs" pixels_speed_language_v2-pixels
+
+for section in open closed; do
+  log="$summary/${section}.log"
+  .venv/bin/python scripts/eval_language.py --config configs/eval_language_pixels_v2.yaml \
+    --runs-dir "$runs" --section "$section" | tee "$log"
+done
+.venv/bin/python scripts/report_language.py --open-run "$(head -n 1 "$summary/open.log")" \
+  --closed-run "$(head -n 1 "$summary/closed.log")" --results-dir "$summary"
+```
+
+Dự trù 1–3 phút để gắn nhãn, 90–110 phút để train ba seed song song, 4–8 phút open-loop
+và 15–25 phút closed-loop trên Colab CPU High-RAM 8 vCPU, tổng khoảng 2–2,5 giờ sau EXP-23.
+Thời gian closed-loop phụ thuộc thời lượng rollout và chi phí render ảnh. Cách tính cặp theo
+seed cần đủ cả bốn chế độ, vì vậy nếu runtime bị thu hồi trong lúc đánh giá thì chạy lại
+phần open hoặc closed còn thiếu trước khi tạo báo cáo.

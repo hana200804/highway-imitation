@@ -14,7 +14,7 @@ import torch
 from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.vehicle.kinematics import Vehicle
 
-from hwil.config import Config, load_config, resolve_data_root, save_run_config
+from hwil.config import Config, load_inherited_config, resolve_data_root, save_run_config
 from hwil.dataset import Normalizer, compute_file_sha256, load_dataset_metadata
 from hwil.eval import evaluate_episode, held_out_seeds, load_eval_config
 from hwil.language import (
@@ -29,6 +29,7 @@ from hwil.language import (
 from hwil.language_eval import InstructionRollout, instruction_scene
 from hwil.language_open_loop import score_language_split
 from hwil.open_loop import held_out_loaders
+from hwil.pixels import PIXEL_POLICY_TYPES
 from hwil.train import load_checkpoint
 
 REPO = Path(__file__).resolve().parents[1]
@@ -41,11 +42,14 @@ PROBES = {
 }
 
 
-def checkpoint_paths(root: Path, runs: Path, version: str, seeds: Sequence[int]) -> dict:
+def checkpoint_paths(root: Path, runs: Path, config: Config, seeds: Sequence[int]) -> dict:
+    version = config["data"]["version"]
+    model = config.get("model_type", "transformer")
+    baseline = root / "runs" / config.get("baseline_runs_subdir", "") / model
     return {
         seed: {
-            "language": runs / f"transformer_language_{version}" / f"seed{seed}" / "best.pt",
-            "baseline": root / "runs" / "transformer" / f"seed{seed}" / "best.pt",
+            "language": runs / f"{model}_language_{version}" / f"seed{seed}" / "best.pt",
+            "baseline": baseline / f"seed{seed}" / "best.pt",
         }
         for seed in seeds
     }
@@ -55,13 +59,14 @@ def load_pair(
     paths: dict, seed: int, config: Config, normalizer: Normalizer
 ) -> tuple[dict, Config]:
     models, checkpoints = {}, {}
+    model_type = config.get("model_type", "transformer")
     for key, path in paths.items():
         model, checkpoint = load_checkpoint(path)
         model_config = checkpoint["model_config"]
         run = checkpoint["run_config"]
         if (
             bool(model_config["model"].get("language")) != (key == "language")
-            or model_config["model"]["type"] != "transformer"
+            or model_config["model"]["type"] != model_type
             or model_config["sequence"] != config["sequence"]
             or checkpoint["normalization_stats"] != normalizer.to_dict()
             or checkpoint["data_version"] != normalizer.data_version
@@ -70,6 +75,11 @@ def load_pair(
             or run["seed"] != seed
         ):
             raise ValueError(f"Checkpoint does not match evaluation settings: {path}")
+        if model_type in PIXEL_POLICY_TYPES:
+            observation = config["traffic_envs"]["normal"]["config"]["observation"]
+            expected = {**observation, "observation_shape": list(observation["observation_shape"])}
+            if run["env"]["config"]["observation"] != expected:
+                raise ValueError(f"Checkpoint observation does not match pixel settings: {path}")
         models[key], checkpoints[key] = model, checkpoint
     return models, checkpoints["language"]
 
@@ -230,7 +240,7 @@ def main() -> None:
     parser.add_argument("--section", choices=("open", "closed", "all"), default="all")
     args = parser.parse_args()
     root = resolve_data_root()
-    config = load_config(args.config)
+    config = load_inherited_config(args.config)
     config.update(load_eval_config(args.config.parent / config["eval_config"]))
     torch.set_num_threads(config["num_threads"])
     version = config["data"]["version"]
@@ -251,7 +261,7 @@ def main() -> None:
         if args.section != "closed"
         else [config["closed_loop"]["checkpoint_seed"]]
     )
-    paths = checkpoint_paths(root, args.runs_dir, version, seeds)
+    paths = checkpoint_paths(root, args.runs_dir, config, seeds)
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     output = root / "eval" / f"language_{version}_{args.section}_{timestamp}"
     output.mkdir(parents=True, exist_ok=False)
