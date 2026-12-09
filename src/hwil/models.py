@@ -8,6 +8,7 @@ from torch import Tensor, nn
 from hwil.config import Config
 from hwil.language import WordTokenizer
 from hwil.models_pixels import PixelHistoryEncoder
+from hwil.pixels import PIXEL_POLICY_TYPES, PIXEL_SPEED_POLICY
 
 _VEHICLE_FEATURES = 6
 _WAYPOINT_COORDINATES = 2
@@ -149,19 +150,48 @@ class CausalTransformerPolicy(nn.Module):
 
 
 class PixelPolicy(nn.Module):
-    """Predict ego-frame waypoints from a causal history of grayscale frames."""
+    """Predict ego-frame waypoints from grayscale histories and optional current ego speed."""
 
-    def __init__(self, *, history_frames: int, prediction_steps: int, d_model: int) -> None:
+    def __init__(
+        self,
+        *,
+        history_frames: int,
+        prediction_steps: int,
+        d_model: int,
+        use_ego_speed: bool = False,
+    ) -> None:
         super().__init__()
         self.prediction_steps = prediction_steps
+        self.use_ego_speed = use_ego_speed
         self.encoder = PixelHistoryEncoder(history_frames=history_frames, d_model=d_model)
-        self.waypoint_head = nn.Linear(d_model, prediction_steps * _WAYPOINT_COORDINATES)
+        self.waypoint_head = nn.Linear(
+            d_model + int(use_ego_speed), prediction_steps * _WAYPOINT_COORDINATES
+        )
+        if self.use_ego_speed:
+            self.register_buffer("ego_speed_mean", torch.tensor(0.0))
+            self.register_buffer("ego_speed_std", torch.tensor(1.0))
+
+    def fit_ego_speed_normalizer(self, train_speeds: Tensor, *, std_floor: float) -> None:
+        """Fit persistent scalar statistics on the training window anchors."""
+        speeds = train_speeds.to(torch.float64)
+        if not len(speeds) or not speeds.isfinite().all():
+            raise ValueError("Training ego speeds must be nonempty and finite")
+        std, mean = torch.std_mean(speeds, correction=0)
+        self.ego_speed_mean.copy_(mean)
+        self.ego_speed_std.copy_(std.clamp_min(std_floor))
 
     def forward(self, batch: Mapping[str, Tensor]) -> Tensor:
         frames = batch.get("pixels")
         if frames is None:
             raise ValueError("PixelPolicy requires a pixels history in the batch")
-        predictions = self.waypoint_head(self.encoder(frames))
+        embedding = self.encoder(frames)
+        if self.use_ego_speed:
+            speed = batch.get("ego_speed")
+            if speed is None or speed.shape != (len(frames), 1):
+                raise ValueError("PixelPolicy requires current ego_speed with shape (B, 1)")
+            normalized = (speed.to(embedding) - self.ego_speed_mean) / self.ego_speed_std
+            embedding = torch.cat((embedding, normalized), dim=-1)
+        predictions = self.waypoint_head(embedding)
         return predictions.unflatten(-1, (self.prediction_steps, _WAYPOINT_COORDINATES))
 
 
@@ -181,10 +211,11 @@ def build_model(config: Config) -> WaypointPolicy:
             prediction_steps=sequence["prediction_steps"],
             **settings,
         )
-    if model_type == "pixels":
+    if model_type in PIXEL_POLICY_TYPES:
         return PixelPolicy(
             history_frames=sequence["history_frames"],
             prediction_steps=sequence["prediction_steps"],
+            use_ego_speed=model_type == PIXEL_SPEED_POLICY,
             **settings,
         )
     raise ValueError(f"Unknown model type: {model_type!r}")

@@ -1,0 +1,4 @@
+extends: data_pixels_v1.yaml
+data:
+  version: v2-pixels
+  episodes: 1000

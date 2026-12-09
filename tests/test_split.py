@@ -54,6 +54,20 @@ def test_split_deterministic_for_same_seed_and_differs_across_seeds():
     assert first != different
 
 
+def test_expanded_split_preserves_assignments_and_fills_original_quotas():
+    reference = split_episodes(range(264), seed=42)
+    larger = split_episodes(range(1000), seed=42, preserve=reference)
+    for name, size in zip(reference, (700, 150, 150), strict=True):
+        assert len(larger[name]) == size
+        assert larger[name][: len(reference[name])] == reference[name]
+    assert sorted(larger["train"] + larger["val"] + larger["test"]) == list(range(1000))
+    assert larger == split_episodes(range(1000), seed=42, preserve=reference)
+    with pytest.raises(ValueError, match="missing"):
+        split_episodes(range(1, 1000), seed=42, preserve=reference)
+    with pytest.raises(ValueError, match="quota"):
+        split_episodes(range(300), fractions=(0.5, 0.25, 0.25), seed=42, preserve=reference)
+
+
 @pytest.mark.parametrize(
     "bad_split",
     [

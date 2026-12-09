@@ -1,0 +1,3 @@
+extends: model_pixels.yaml
+data:
+  version: v2-pixels

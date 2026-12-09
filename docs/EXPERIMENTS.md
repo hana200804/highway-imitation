@@ -45,6 +45,9 @@ Khi thêm một thí nghiệm mới vào phần **Nhật ký chi tiết** bên d
 | EXP-13 | 2026-12-07 | Lệnh đúng tăng mức tuân thủ thao tác trong closed-loop. | `configs/eval_language.yaml`, checkpoint seed 0 | `v1` | Lệnh trong mục EXP-13. | Lệnh đúng và ngẫu nhiên cùng đạt 12/80 thao tác. Năm tình huống thử từ chối đều chuyển sang `KEEP_LANE`. | Ưu thế ADE open-loop chưa chuyển thành chênh lệch tuân thủ thao tác so với lệnh ngẫu nhiên. |
 | EXP-18 | 2026-12-09 | Cho phép tới 60 epoch giúp mô hình ngôn ngữ, vốn chọn epoch 30/30 ở hai seed, theo lệnh tốt hơn. | `configs/model_transformer_language_e60.yaml` (`16c3a85`, seed 0–2), Colab CPU | `v1` | Lệnh trong mục EXP-18. | Early stopping dừng ở 28 / 42 / 36 epoch. ADE thao tác với lệnh đúng 0,5894 ± 0,0307 m. Closed-loop thao tác: lệnh đúng 18/80, ngẫu nhiên 16/80. | Huấn luyện dài hơn không tạo khác biệt rõ giữa lệnh đúng và lệnh ngẫu nhiên. |
 | EXP-19 | 2026-12-09 | Cửa sổ phản hồi 2 s quá ngắn nên lệnh đúng không vượt lệnh ngẫu nhiên trong closed-loop. | `configs/eval_language_r4.yaml` (`e288827`), checkpoint seed 0 của EXP-12, Colab CPU | `v1` | Lệnh trong mục EXP-19. | Thao tác: lệnh đúng 33/80, ngẫu nhiên 13/80, prefix rỗng 4/80, Phase 4 1/80. McNemar p = 1,9 × 10⁻⁶. | Cửa sổ 2 s là nguyên nhân chính của khoảng cách open-loop/closed-loop ở EXP-13. |
+| EXP-20 | 2026-12-09 | Lịch sử ảnh xám góc nhìn từ trên xuống đủ để vượt mốc vận tốc không đổi. | `configs/model_pixels.yaml`, `configs/eval_closed_loop_pixels.yaml` (`54c55ee`, seed 0–2), Colab CPU | `v1-pixels` | [Lệnh chạy](../results/pixels_v1.md#nguồn-số-liệu-và-thời-gian-chạy) | ADE test 0,3879 ± 0,0312 m. Va chạm normal 22,33 ± 4,73%, dense 67,67 ± 11,15%. | Âm tính. ADE kém mốc 0,2199 m. Ở normal, quãng đường ngắn và fallback thường xuyên đi kèm tỷ lệ va chạm thấp hơn Transformer. |
+| EXP-21 | Dự kiến | Tốc độ xe chủ tại khung hiện tại giúp CNN vượt mốc vận tốc không đổi. | `configs/model_pixels_speed.yaml`, `configs/eval_closed_loop_pixels_speed.yaml`, seed 0–2, Colab CPU | `v1-pixels` | [Lệnh chạy](colab-phase10.md#exp-21--thêm-tốc-độ-hiện-tại-của-ego-dự-kiến) | Chưa chạy. | Tiêu chí thành công là ADE test trung bình qua ba seed < 0,2199 m. |
+| EXP-22 | Dự kiến | Tăng số episode giúp CNN chỉ dùng ảnh vượt mốc vận tốc không đổi. | `configs/model_pixels_v2.yaml`, `configs/eval_closed_loop_pixels_v2.yaml`, seed 0–2, Colab CPU | Train `v2-pixels`, so sánh trên test `v1-pixels`. | [Lệnh chạy](colab-phase10.md#exp-22--tăng-số-episode-huấn-luyện-dự-kiến) | Chưa chạy. | Đối chiếu EXP-21 và EXP-22 trên cùng tập test để phân biệt ảnh hưởng của số episode và tín hiệu tốc độ. |
 
 ## Nhật ký chi tiết
 
@@ -297,3 +300,39 @@ Bốn GIF có tổng dung lượng 1.153.068 byte. Trong lượt xuất trên Wi
 | **Lệnh chạy** | `python scripts/eval_language.py --config configs/eval_language_r4.yaml --runs-dir $HWIL_DATA_ROOT/runs/phase7b-windows-compact --section closed`, rồi `python scripts/report_language.py --open-run <lượt open-loop của EXP-12> --closed-run <thư mục closed mới>`. |
 | **Kết quả** | Closed-loop mất 699,01 s. Trên 80 episode thao tác, lệnh đúng đạt 33/80, lệnh ngẫu nhiên 13/80, prefix rỗng 4/80 và Phase 4 1/80, so với 12/80, 12/80, 4/80 và 1/80 ở EXP-13. McNemar chính xác hai phía: lệnh đúng hơn lệnh ngẫu nhiên ở 20 cặp và kém ở 0 cặp (p = 1,9 × 10⁻⁶); so với prefix rỗng là 29 và 0 cặp (p = 3,7 × 10⁻⁹). Theo lớp, lệnh đúng đạt 8/15 sang trái, 3/20 sang phải, 2/25 tăng tốc, 20/20 giảm tốc và 18/20 giữ làn. Tỷ lệ va chạm toàn bộ là 6% với lệnh đúng và 10% với lệnh ngẫu nhiên. [Bảng đầy đủ](../results/language_v1_r4.md) |
 | **Kết luận** | Giả thuyết được ủng hộ. Mô hình có dùng chỉ dẫn trong closed-loop, nhưng cần hơn 2 s để hoàn tất thao tác, nên EXP-13 đã đánh giá thấp nó. Sang phải và tăng tốc vẫn yếu (3/20 và 2/25), nên dữ liệu thao tác hiếm vẫn là giới hạn tiếp theo. Kết quả chỉ dựa trên một checkpoint. Lượt chạy đầu tiên của thí nghiệm này bị loại vì lệnh trỏ nhầm tới `runs/transformer_language_v1`, nơi chứa checkpoint chạy thử 4 epoch của EXP-11 (SHA-256 `776cf946…`). `scripts/report_language.py` từ chối tạo báo cáo vì mã checkpoint không khớp lượt open-loop. Kết quả lượt đó được lưu riêng ở `$HWIL_DATA_ROOT/eval/phase9-r4-invalid/` và không dùng để so sánh. |
+
+### EXP-20 — Dự đoán waypoint từ lịch sử ảnh xám
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-09 |
+| **Giả thuyết** | CNN có thể khai thác hình học và chuyển động từ 5 khung ảnh xám 160×64 để dự đoán waypoint chính xác hơn mốc vận tốc không đổi và lái ổn định trong closed-loop. |
+| **Config** | `configs/data_pixels_v1.yaml`, `configs/dataset_pixels_v1.yaml`, `configs/model_pixels.yaml`, `configs/eval_closed_loop_pixels.yaml` tại `54c55ee`. Seed huấn luyện 0–2. Colab CPU High-RAM 8 vCPU, Linux, `SDL_VIDEODRIVER=offscreen`. |
+| **Phiên bản dữ liệu** | `v1-pixels`, 264 episode, cùng split với Phase 4 (`ef438cd2…`). |
+| **Lệnh chạy** | [Lệnh thu thập, chia tập, huấn luyện và đánh giá](../results/pixels_v1.md#nguồn-số-liệu-và-thời-gian-chạy) |
+| **Kết quả** | ADE/FDE test 0,3879 ± 0,0312 / 0,7335 ± 0,0648 m. Normal có va chạm 22,33 ± 4,73%, quãng đường 411,67 ± 52,70 m, fallback 41,76 ± 11,76% và từ chối 43,95 ± 12,23%. Dense có va chạm 67,67 ± 11,15%, quãng đường 246,39 ± 13,07 m. Closed-loop chạy 800 episode trong 1371,18 s với 6 tiến trình. [Bảng đầy đủ và SHA-256 checkpoint](../results/pixels_v1.md) |
+| **Kết luận** | Kết quả âm tính. ADE test cao hơn cả mốc vận tốc không đổi (0,2199 m) và Transformer Phase 4 (0,1332 ± 0,0121 m). Va chạm normal thấp hơn Transformer (32,33 ± 27,65%) đi kèm quãng đường ngắn hơn (Transformer đi được 521,89 ± 63,04 m). Tần suất fallback cho thấy lớp an toàn đã đảm nhận phần đáng kể việc điều khiển xe. |
+
+### EXP-21 — Pixel CNN có tốc độ ego (dự kiến)
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | Dự kiến, chưa chạy. |
+| **Giả thuyết** | Ảnh 160×64 bám theo ego và một làn rộng khoảng 6 pixel. CNN có thể khó suy ra tốc độ tuyệt đối từ chuyển động của vạch đường. Bổ sung tốc độ hiện tại, tương ứng tín hiệu đồng hồ tốc độ trên xe thật, có thể giúp dự đoán waypoint chính xác hơn. |
+| **Config** | `configs/model_pixels_speed.yaml` và `configs/eval_closed_loop_pixels_speed.yaml`, seed 0–2, dự kiến chạy trên Colab CPU. Một giá trị tốc độ tại khung neo được chuẩn hóa bằng thống kê train rồi ghép vào embedding CNN. |
+| **Phiên bản dữ liệu** | Tái sử dụng episode NPZ và split `v1-pixels` của EXP-20. |
+| **Lệnh chạy** | [Lệnh huấn luyện và đánh giá trên Colab](colab-phase10.md#exp-21--thêm-tốc-độ-hiện-tại-của-ego-dự-kiến) |
+| **Kết quả** | Chưa chạy. |
+| **Kết luận** | Tiêu chí thành công là ADE test trung bình qua ba seed nhỏ hơn mốc vận tốc không đổi 0,2199 m. |
+
+### EXP-22 — Kiểm tra ảnh hưởng của quy mô dữ liệu ảnh (dự kiến)
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | Dự kiến, chưa chạy. |
+| **Giả thuyết** | Số episode của EXP-20 có thể quá ít để huấn luyện CNN từ đầu. Tăng số episode với cùng kiến trúc và siêu tham số sẽ giảm ADE dù mô hình vẫn chỉ nhận ảnh. |
+| **Config** | `configs/data_pixels_v2.yaml`, `configs/dataset_pixels_v2.yaml`, `configs/model_pixels_v2.yaml` và `configs/eval_closed_loop_pixels_v2.yaml`. Seed huấn luyện 0–2, Colab CPU High-RAM 8 vCPU. |
+| **Phiên bản dữ liệu** | `v2-pixels` thử 1.000 seed thu thập, giữ phân nhóm train/val/test của v1 rồi bổ sung episode mới theo tỷ lệ 70/15/15. Dùng tập test gốc của `v1-pixels` để so cùng EXP-20/21 và báo riêng tập test v2. |
+| **Lệnh chạy** | [Lệnh thu thập, chia tập, huấn luyện và đánh giá trên Colab](colab-phase10.md#exp-22--tăng-số-episode-huấn-luyện-dự-kiến) |
+| **Kết quả** | Chưa chạy. |
+| **Kết luận** | Dùng cùng tiêu chí ADE trung bình qua ba seed < 0,2199 m trên test v1. Nếu chỉ EXP-22 vượt mốc, bằng chứng nghiêng về giới hạn số episode. Nếu chỉ EXP-21 vượt mốc, bằng chứng nghiêng về thiếu tín hiệu tốc độ. Nếu cả hai vượt mốc, cả hai thay đổi đều hữu ích trong thiết lập đã thử. Nếu cả hai chưa vượt mốc, hai thí nghiệm chưa xác định được giới hạn chính. |

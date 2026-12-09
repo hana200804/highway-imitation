@@ -15,7 +15,7 @@ from torch.utils.data import DataLoader, Dataset
 from hwil.config import Config, resolve_data_root
 from hwil.data import load_data_config
 from hwil.language_dataset import LanguageWindowDataset, load_language_artifacts
-from hwil.pixels import build_pixel_history
+from hwil.pixels import PIXEL_POLICY_TYPES, PIXEL_SPEED_POLICY, build_pixel_history
 from hwil.split import (
     SPLIT_NAMES,
     EpisodeId,
@@ -29,6 +29,7 @@ from hwil.split import (
 from hwil.transforms import heading_world_to_ego, vectors_world_to_ego, world_to_ego
 
 EGO_FEATURE_DIM = 6
+EGO_SPEED_INDEX = 3
 NBR_FEATURE_DIM = 6
 TARGET_DIM = 2
 EXPERT_FUTURE_FIELDS = frozenset({"expert_future", "expert_future_valid"})
@@ -293,6 +294,7 @@ def build_window(
     history_frames: int = 5,
     prediction_steps: int = 10,
     max_neighbors: int | None = None,
+    include_ego_speed: bool = False,
 ) -> dict[str, Any]:
     """Construct one contract window at frame ``t`` without reading frames ``> t`` for inputs."""
     ego = np.asarray(episode["ego"])
@@ -342,17 +344,21 @@ def build_window(
     )
     if not len(win.t):
         raise ValueError(f"No valid expert future at frame t={t}")
-    pixels = {}
+    extras = {}
     if "pixels" in episode:
-        pixels["pixels"] = build_pixel_history(
+        extras["pixels"] = build_pixel_history(
             _episode_pixels(episode), t=t, history_frames=history_frames
+        )
+    if include_ego_speed:
+        extras["ego_speed"] = np.asarray(
+            ego[t, EGO_SPEED_INDEX : EGO_SPEED_INDEX + 1], dtype=np.float32
         )
     return {
         "ego_hist": win.ego_hist[0],
         "nbr_hist": win.nbr_hist[0],
         "nbr_mask": win.nbr_mask[0],
         "target": win.target[0],
-        **pixels,
+        **extras,
         "meta": {
             "episode_id": int(win.episode_id[0]),
             "t": int(t),
@@ -569,11 +575,13 @@ class WindowDataset(Dataset[dict[str, Any]]):
         prediction_steps: int = 10,
         max_neighbors: int | None = None,
         normalizer: Normalizer | None = None,
+        include_ego_speed: bool = False,
     ) -> None:
         if not episodes:
             raise ValueError("episodes must not be empty")
 
         per_episode: list[EpisodeWindows] = []
+        anchor_speeds: list[np.ndarray] = []
         # Store each frame once and slice histories at their existing window anchors.
         self._pixel_frames: dict[int, np.ndarray] = {}
         for idx, item in enumerate(episodes):
@@ -585,21 +593,27 @@ class WindowDataset(Dataset[dict[str, Any]]):
                 raise TypeError("Each episode must be an arrays mapping or (episode_id, arrays)")
             if "pixels" in ep_arrays:
                 self._pixel_frames[parse_episode_int_id(ep_id)] = _episode_pixels(ep_arrays)
-            per_episode.append(
-                build_episode_windows(
-                    ep_arrays,
-                    episode_id=ep_id,
-                    history_frames=history_frames,
-                    prediction_steps=prediction_steps,
-                    max_neighbors=max_neighbors,
-                )
+            windows = build_episode_windows(
+                ep_arrays,
+                episode_id=ep_id,
+                history_frames=history_frames,
+                prediction_steps=prediction_steps,
+                max_neighbors=max_neighbors,
             )
+            per_episode.append(windows)
+            if include_ego_speed:
+                anchor_speeds.append(ep_arrays["ego"][windows.t, EGO_SPEED_INDEX])
         if self._pixel_frames and len(self._pixel_frames) != len(per_episode):
             raise ValueError("Pixel windows require pixel frames and a unique ID for each episode")
 
         self.history_frames = history_frames
         self.prediction_steps = prediction_steps
         self.raw_windows = _concatenate_episode_windows(per_episode)
+        self.ego_speeds = (
+            torch.from_numpy(np.concatenate(anchor_speeds, dtype=np.float32)[:, None])
+            if include_ego_speed
+            else None
+        )
         self.max_neighbors = int(self.raw_windows.nbr_hist.shape[2])
         self.normalizer: Normalizer | None = None
         self._set_tensors(normalizer)
@@ -647,6 +661,7 @@ class WindowDataset(Dataset[dict[str, Any]]):
         max_neighbors: int | None = None,
         normalizer: Normalizer | None = None,
         load_pixels: bool = True,
+        include_ego_speed: bool = False,
     ) -> "WindowDataset":
         """Load kept ``.npz`` files for ``episode_ids`` from ``dataset_dir``."""
         base_dir = Path(dataset_dir)
@@ -660,6 +675,7 @@ class WindowDataset(Dataset[dict[str, Any]]):
             prediction_steps=prediction_steps,
             max_neighbors=max_neighbors,
             normalizer=normalizer,
+            include_ego_speed=include_ego_speed,
         )
 
     @property
@@ -674,7 +690,7 @@ class WindowDataset(Dataset[dict[str, Any]]):
             "nbr_hist": torch.from_numpy(self.raw_windows.nbr_hist[index]),
             "nbr_mask": self._mask_tensor[index],
             "target": torch.from_numpy(self.raw_windows.target[index]),
-            **self._pixel_sample(index),
+            **self._observation_extras(index),
             "meta": {
                 "episode_id": self._episode_id_tensor[index],
                 "t": self._t_tensor[index],
@@ -685,14 +701,17 @@ class WindowDataset(Dataset[dict[str, Any]]):
     def __len__(self) -> int:
         return int(self._ego_tensor.shape[0])
 
-    def _pixel_sample(self, index: int) -> dict[str, torch.Tensor]:
-        if not self._pixel_frames:
-            return {}
-        frames = self._pixel_frames[int(self.raw_windows.episode_id[index])]
-        history = build_pixel_history(
-            frames, t=self.raw_windows.t[index], history_frames=self.history_frames
-        )
-        return {"pixels": torch.from_numpy(history)}
+    def _observation_extras(self, index: int) -> dict[str, torch.Tensor]:
+        extras = {}
+        if self._pixel_frames:
+            frames = self._pixel_frames[int(self.raw_windows.episode_id[index])]
+            history = build_pixel_history(
+                frames, t=self.raw_windows.t[index], history_frames=self.history_frames
+            )
+            extras["pixels"] = torch.from_numpy(history)
+        if self.ego_speeds is not None:
+            extras["ego_speed"] = self.ego_speeds[index]
+        return extras
 
     def __getitem__(self, index: int) -> dict[str, Any]:
         return {
@@ -700,7 +719,7 @@ class WindowDataset(Dataset[dict[str, Any]]):
             "nbr_hist": self._nbr_tensor[index],
             "nbr_mask": self._mask_tensor[index],
             "target": self._target_tensor[index],
-            **self._pixel_sample(index),
+            **self._observation_extras(index),
             "meta": {
                 "episode_id": self._episode_id_tensor[index],
                 "t": self._t_tensor[index],
@@ -744,7 +763,18 @@ def build_splits_and_normalizer(
     kept = kept_episode_entries(metadata)
     episode_ids = [entry["episode_id"] for entry in kept]
 
-    split = split_episodes(episode_ids, fractions=fractions, seed=split_seed)
+    reference_version = ds_cfg.get("preserve_splits_from")
+    reference_path = (
+        root / "datasets" / reference_version / "splits" / "split.json"
+        if reference_version is not None
+        else None
+    )
+    split = split_episodes(
+        episode_ids,
+        fractions=fractions,
+        seed=split_seed,
+        preserve=load_split(reference_path) if reference_path is not None else None,
+    )
     assert_episode_files_disjoint(dataset_dir, split)
 
     splits_dir = dataset_dir / "splits"
@@ -785,6 +815,11 @@ def build_splits_and_normalizer(
         "window_counts": window_counts,
         "total_episodes": sum(episode_counts.values()),
         "total_windows": sum(window_counts.values()),
+        **(
+            {"reference_split_sha256": compute_file_sha256(reference_path)}
+            if reference_path is not None
+            else {}
+        ),
     }
 
 
@@ -807,9 +842,10 @@ def make_dataloaders(
     batch_size = int(ds_cfg.get("batch_size", 64))
     loader_seed = int(ds_cfg.get("loader_seed", cfg.get("seed", 0)))
     observation = cfg.get("env", {}).get("config", {}).get("observation", {})
+    model_type = cfg.get("model", {}).get("type")
     load_pixels = (
         observation.get("type") == "GrayscaleObservation"
-        or cfg.get("model", {}).get("type") == "pixels"
+        or model_type in PIXEL_POLICY_TYPES
     )
 
     dataset_dir = root / "datasets" / version
@@ -839,6 +875,7 @@ def make_dataloaders(
             max_neighbors=max_neighbors,
             normalizer=normalizer,
             load_pixels=load_pixels,
+            include_ego_speed=model_type == PIXEL_SPEED_POLICY,
         )
         for name in SPLIT_NAMES
     }

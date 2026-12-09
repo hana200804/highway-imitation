@@ -1,0 +1,5 @@
+extends: dataset_pixels_v1.yaml
+data:
+  version: v2-pixels
+dataset:
+  preserve_splits_from: v1-pixels

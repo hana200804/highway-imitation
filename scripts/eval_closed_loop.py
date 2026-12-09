@@ -16,14 +16,16 @@ from hwil.config import Config, load_config, resolve_data_root, save_run_config
 from hwil.dataset import Normalizer, compute_file_sha256, load_dataset_metadata
 from hwil.eval import evaluate_episode, held_out_seeds, load_eval_config
 from hwil.eval_report import DISPLAY_NAMES, POLICIES, write_report
+from hwil.pixels import PIXEL_POLICY_TYPES
 from hwil.train import load_checkpoint
 
 REPO_DIR = Path(__file__).resolve().parents[1]
 type Job = tuple[str, str, int | None, int]
 
 
-def _checkpoint_path(data_root: Path, policy: str, seed: int) -> Path:
-    return data_root / "runs" / policy / f"seed{seed}" / "best.pt"
+def _checkpoint_path(config: Config, data_root: Path, policy: str, seed: int) -> Path:
+    runs_subdir = config["evaluation"].get("runs_subdir", "")
+    return data_root / "runs" / runs_subdir / policy / f"seed{seed}" / "best.pt"
 
 
 def _validate_checkpoints(
@@ -36,7 +38,7 @@ def _validate_checkpoints(
         if policy == "expert":
             continue
         for seed in config["evaluation"]["training_seeds"]:
-            path = _checkpoint_path(data_root, policy, seed)
+            path = _checkpoint_path(config, data_root, policy, seed)
             checkpoint = torch.load(path, map_location="cpu", weights_only=True)
             run = checkpoint["run_config"]
             if (
@@ -49,7 +51,7 @@ def _validate_checkpoints(
                 or run["seed"] != seed
             ):
                 raise ValueError(f"Checkpoint does not match evaluation data or settings: {path}")
-            if policy == "pixels":
+            if policy in PIXEL_POLICY_TYPES:
                 observation = config["traffic_envs"]["normal"]["config"]["observation"]
                 # The resolved checkpoint YAML serializes the HighwayEnv tuple as a list.
                 expected = {**observation}
@@ -74,7 +76,7 @@ def _run_job(config: Config, data_root: Path, job: Job) -> Config:
     learned = None
     if training_seed is not None:
         env = {**env, "config": {**env["config"], "action": config["learned_action"]}}
-        learned = _load_policy(_checkpoint_path(data_root, policy, training_seed))
+        learned = _load_policy(_checkpoint_path(config, data_root, policy, training_seed))
     metrics = evaluate_episode({**config, "env": env}, seed, learned)
     return {
         "traffic": traffic,
@@ -125,7 +127,7 @@ def run_evaluation(config: Config, data_root: Path, results_dir: Path) -> Path:
         raise ValueError("Evaluation requires distinct supported policy names")
     observation = config["traffic_envs"]["normal"]["config"]["observation"]
     if any(
-        (policy == "pixels") != (observation["type"] == "GrayscaleObservation")
+        (policy in PIXEL_POLICY_TYPES) != (observation["type"] == "GrayscaleObservation")
         for policy in policies
         if policy != "expert"
     ):

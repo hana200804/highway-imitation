@@ -15,10 +15,11 @@ from torch.utils.data import DataLoader
 
 from hwil.config import Config, load_config, save_run_config
 from hwil.data import load_data_config
+from hwil.dataset import WindowDataset
 from hwil.language import WordTokenizer
 from hwil.language_dataset import LanguageWindowDataset
 from hwil.metrics import ade, fde, l1_loss
-from hwil.models import WaypointPolicy, build_model
+from hwil.models import PixelPolicy, WaypointPolicy, build_model
 from hwil.seeding import set_seed
 
 
@@ -98,6 +99,13 @@ def train(
 
     set_seed(config["seed"])
     model = build_model(config)
+    dataset = train_loader.dataset
+    if isinstance(model, PixelPolicy) and model.use_ego_speed:
+        if not isinstance(dataset, WindowDataset) or dataset.ego_speeds is None:
+            raise ValueError("Speed-conditioned training requires ego speed in each train window")
+        model.fit_ego_speed_normalizer(
+            dataset.ego_speeds, std_floor=normalization_stats["std_floor"]
+        )
     optimizer = AdamW(
         model.parameters(),
         lr=settings["lr"],
@@ -121,7 +129,6 @@ def train(
         checkpoint["split_file_sha256"] = normalization_stats["split_file_sha256"]
     if "versions" in config["data"]:
         checkpoint["data_versions"] = list(config["data"]["versions"])
-    dataset = train_loader.dataset
     if config["model"].get("language"):
         if not isinstance(dataset, LanguageWindowDataset):
             raise ValueError("Language training requires a LanguageWindowDataset")

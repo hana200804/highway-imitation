@@ -22,6 +22,7 @@ DISPLAY_NAMES = {
     "mlp": "MLP",
     "transformer": "Transformer",
     "pixels": "Pixel CNN",
+    "pixels_speed": "Pixel CNN + tốc độ",
 }
 
 
