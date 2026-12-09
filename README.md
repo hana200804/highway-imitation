@@ -5,6 +5,14 @@
 
 Dự án xây dựng chính sách lái xe **có điều kiện theo ngôn ngữ** trên `highway-env`. Từ lịch sử động học có cấu trúc của xe chủ và xe lân cận, mô hình dự đoán waypoint để bộ điều khiển lái trong mô phỏng. Quy trình đi từ dữ liệu chuyên gia IDM/MOBIL đến Behavior Cloning, DAgger, Transformer có prefix ngôn ngữ và gói suy luận CPU. Hệ thống dùng trạng thái số của bộ mô phỏng. Một hệ VLA đầy đủ còn cần đầu vào thị giác, chẳng hạn ảnh camera. [Hướng dẫn Colab](notebooks/README.md)
 
+## Kết quả chính và điều rút ra
+
+- **Điều kiện hóa ngôn ngữ:** ADE open-loop trên nhóm thao tác đạt 0,5921 ± 0,0115 m với lệnh đúng so với 1,5791 ± 0,0478 m với lệnh ngẫu nhiên ([language_v1.md](results/language_v1.md)), nhưng tuân thủ thao tác closed-loop cùng là 12/80 ([EXP-13](docs/EXPERIMENTS.md)) và huấn luyện tối đa 60 epoch cũng không khép khoảng cách với 18/80 so với 16/80 ([language_v1_e60.md](results/language_v1_e60.md), [EXP-18](docs/EXPERIMENTS.md)).
+- **DAgger (ba vòng):** Tỷ lệ va chạm giảm ở mật độ thường từ 32,33 ± 27,65% xuống 28,33 ± 20,50%, nhưng tăng ở mật độ cao từ 68,33 ± 19,50% lên 78,67 ± 21,22% so với Behavior Cloning ([dagger_v1.md](results/dagger_v1.md), [EXP-09](docs/EXPERIMENTS.md)).
+- **Khung đánh giá tái lập được:** Mốc đối chứng Transformer Phase 4 đạt cùng mức tuân thủ closed-loop 21/100 trên cả máy cục bộ lẫn Google Colab ([language_v1.md](results/language_v1.md), [language_v1_e60.md](results/language_v1_e60.md)).
+
+Dự án báo cáo trung thực cả các kết quả âm tính trong [nhật ký thí nghiệm](docs/EXPERIMENTS.md), và đây là một chính sách có điều kiện theo ngôn ngữ dựa trên trạng thái mô phỏng, không phải hệ VLA đầy đủ.
+
 ## Luồng xử lý
 
 ```mermaid
