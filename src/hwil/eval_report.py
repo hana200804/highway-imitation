@@ -17,7 +17,12 @@ METRIC_LABELS = {
     "fallback_pct": "Fallback (%)",
     "rejection_pct": "Từ chối (%)",
 }
-DISPLAY_NAMES = {"expert": "Expert", "mlp": "MLP", "transformer": "Transformer"}
+DISPLAY_NAMES = {
+    "expert": "Expert",
+    "mlp": "MLP",
+    "transformer": "Transformer",
+    "pixels": "Pixel CNN",
+}
 
 
 def _score_run(rows: list[Config]) -> Config:
@@ -46,8 +51,9 @@ def summarize_episodes(episodes: list[Config]) -> list[Config]:
         groups[traffic, policy].append(_score_run(rows))
 
     summary = []
+    policy_order = tuple(DISPLAY_NAMES)
     for (traffic, policy), scores in sorted(
-        groups.items(), key=lambda item: (item[0][0] != "normal", POLICIES.index(item[0][1]))
+        groups.items(), key=lambda item: (item[0][0] != "normal", policy_order.index(item[0][1]))
     ):
         row = {"traffic": traffic, "policy": policy, "training_runs": len(scores)}
         for metric in METRIC_LABELS:
@@ -64,12 +70,13 @@ def _plot(summary: list[Config], path: Path) -> None:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
+    policies = [name for name in DISPLAY_NAMES if any(row["policy"] == name for row in summary)]
     fig, axes = plt.subplots(1, 2, figsize=(8.5, 3.7), layout="constrained")
     for ax, metric in zip(axes, ("collision_pct", "distance_m"), strict=True):
         for traffic, offset, color in (("normal", -0.18, "#247477"), ("dense", 0.18, "#bd673c")):
             rows = [row for row in summary if row["traffic"] == traffic]
             ax.bar(
-                [POLICIES.index(row["policy"]) + offset for row in rows],
+                [policies.index(row["policy"]) + offset for row in rows],
                 [row[f"{metric}_mean"] for row in rows],
                 yerr=[row[f"{metric}_std"] or 0.0 for row in rows],
                 width=0.34,
@@ -77,7 +84,7 @@ def _plot(summary: list[Config], path: Path) -> None:
                 color=color,
                 label=traffic,
             )
-        ax.set_xticks(range(len(POLICIES)), DISPLAY_NAMES.values())
+        ax.set_xticks(range(len(policies)), [DISPLAY_NAMES[policy] for policy in policies])
         ax.set_ylabel(METRIC_LABELS[metric])
         ax.set_ylim(bottom=0)
         ax.grid(axis="y", alpha=0.25)
@@ -93,8 +100,10 @@ def write_report(
 ) -> None:
     """Write the small aggregate CSV, Vietnamese Markdown table, and PNG."""
     summary = summarize_episodes(episodes)
+    version = config["data"]["version"]
+    report = f"closed_loop_{version}"
     results_dir.mkdir(parents=True, exist_ok=True)
-    with (results_dir / "closed_loop_v1.csv").open("w", encoding="utf-8", newline="") as stream:
+    with (results_dir / f"{report}.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(summary[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(summary)
@@ -107,7 +116,7 @@ def write_report(
     )
     training_seeds = ", ".join(map(str, evaluation["training_seeds"]))
     lines = [
-        "# Đánh giá closed-loop v1",
+        f"# Đánh giá closed-loop {version}",
         "",
         f"Mỗi lượt dùng {count} seed môi trường (`{start}`–`{start + count - 1}`). "
         f"Seed huấn luyện của mỗi mô hình là {training_seeds}. "
@@ -140,9 +149,9 @@ def write_report(
             "bước liên tiếp, chia cho thời gian mỗi bước. Quãng đường là tổng dịch chuyển "
             "Euclid giữa các vị trí xe ego ở tần số ra quyết định.",
             "",
-            "![Tỷ lệ va chạm và quãng đường theo mật độ](figures/closed_loop_v1.png)",
+            f"![Tỷ lệ va chạm và quãng đường theo mật độ](figures/{report}.png)",
             "",
         ]
     )
-    (results_dir / "closed_loop_v1.md").write_text("\n".join(lines), encoding="utf-8")
-    _plot(summary, results_dir / "figures" / "closed_loop_v1.png")
+    (results_dir / f"{report}.md").write_text("\n".join(lines), encoding="utf-8")
+    _plot(summary, results_dir / "figures" / f"{report}.png")

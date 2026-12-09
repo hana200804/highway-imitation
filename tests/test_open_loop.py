@@ -11,8 +11,11 @@ import torch
 import yaml
 
 from hwil.dataset import build_splits_and_normalizer, load_dataset_config
+from hwil.eval import load_eval_config
+from hwil.models import MLPPolicy, PixelPolicy
 from hwil.open_loop import ConstantVelocityPolicy
 from hwil.train import load_checkpoint
+from scripts.eval_closed_loop import _validate_checkpoints
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,11 +33,19 @@ def test_constant_velocity_uses_latest_ego_frame_velocity():
     torch.testing.assert_close(actual, expected)
 
 
-def test_train_and_evaluate_cli_on_four_episodes(tmp_path):
+@pytest.mark.parametrize(
+    ("model_type", "version", "model_class"),
+    [
+        ("mlp", "v1", MLPPolicy),
+        ("pixels", "v1-pixels", PixelPolicy),
+    ],
+)
+def test_train_and_evaluate_cli_on_four_episodes(tmp_path, model_type, version, model_class):
     data_root = tmp_path / "data"
-    version_dir = data_root / "datasets/v1"
+    version_dir = data_root / "datasets" / version
     version_dir.mkdir(parents=True)
-    config = load_dataset_config(ROOT / "configs/dataset_v1.yaml")
+    dataset_config = "dataset_v1.yaml" if model_type == "mlp" else "dataset_pixels_v1.yaml"
+    config = load_dataset_config(ROOT / "configs" / dataset_config)
     config["dataset"]["fractions"] = [0.5, 0.25, 0.25]
     episodes = []
     steps = np.arange(18)
@@ -45,12 +56,18 @@ def test_train_and_evaluate_cli_on_four_episodes(tmp_path):
         ego = np.zeros((len(steps), 6), dtype=np.float32)
         ego[:, 0] = steps * speed * 0.2
         ego[:, 3:5] = speed
+        inputs = {}
+        if model_type == "pixels":
+            inputs["pixels"] = np.random.default_rng(index).integers(
+                0, 256, (len(steps), 160, 64), dtype=np.uint8
+            )
         np.savez_compressed(
             version_dir / filename,
             t=(steps + 1) * 0.2,
             ego=ego,
             neighbors=np.zeros((len(steps), 8, 5), dtype=np.float32),
             neighbor_mask=np.zeros((len(steps), 8), dtype=np.bool_),
+            **inputs,
         )
         episodes.append({"episode_id": episode_id, "file": filename})
     (version_dir / "metadata.json").write_text(json.dumps({"episodes": episodes}), encoding="utf-8")
@@ -59,7 +76,7 @@ def test_train_and_evaluate_cli_on_four_episodes(tmp_path):
     model_config.write_text(
         yaml.safe_dump(
             {
-                "extends": str(ROOT / "configs/model_mlp.yaml"),
+                "extends": str(ROOT / "configs" / f"model_{model_type}.yaml"),
                 "train": {"epochs": 2, "batch_size": 4, "num_threads": 1},
             }
         ),
@@ -79,9 +96,10 @@ def test_train_and_evaluate_cli_on_four_episodes(tmp_path):
         return json.loads(result.stdout)
 
     result = run("train.py", "--config", str(model_config), "--seed", "2")
-    run_dir = data_root / "runs/mlp/seed2"
+    run_dir = data_root / "runs" / model_type / "seed2"
     checkpoint_path = run_dir / "best.pt"
-    _, checkpoint = load_checkpoint(checkpoint_path)
+    model, checkpoint = load_checkpoint(checkpoint_path)
+    assert isinstance(model, model_class)
     assert result == json.loads((run_dir / "final_metrics.json").read_text(encoding="utf-8"))
     assert (
         checkpoint["run_config"]["seed"] == checkpoint["run_config"]["dataset"]["loader_seed"] == 2
@@ -89,10 +107,18 @@ def test_train_and_evaluate_cli_on_four_episodes(tmp_path):
     assert checkpoint["run_config"]["dataset"]["batch_size"] == 4
     assert checkpoint["split_file_sha256"] == split_info["split_file_sha256"]
     assert checkpoint["normalization_stats"]["split_file_sha256"] == checkpoint["split_file_sha256"]
-    assert checkpoint["data_version"] == "v1"
+    assert checkpoint["data_version"] == version
+    assert len(checkpoint["git"]["commit"]) == 40
+    assert np.isfinite(result["test_ade_m"])
     assert result["train_seconds"] > 0
     with (run_dir / "metrics.csv").open(encoding="utf-8", newline="") as stream:
         assert len(list(csv.DictReader(stream))) == 2
+
+    if model_type == "pixels":
+        evaluation = load_eval_config(ROOT / "configs/eval_closed_loop_pixels.yaml")
+        evaluation["evaluation"]["training_seeds"] = [2]
+        provenance = _validate_checkpoints(evaluation, data_root, version_dir, ("pixels",))
+        assert provenance["split_sha256"] == split_info["split_file_sha256"]
 
     Path(split_info["normalizer_path"]).unlink()
     reproduced = run("eval_open_loop.py", "--checkpoint", str(checkpoint_path))

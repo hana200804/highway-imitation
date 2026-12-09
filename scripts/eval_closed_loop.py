@@ -15,7 +15,7 @@ import torch
 from hwil.config import Config, load_config, resolve_data_root, save_run_config
 from hwil.dataset import Normalizer, compute_file_sha256, load_dataset_metadata
 from hwil.eval import evaluate_episode, held_out_seeds, load_eval_config
-from hwil.eval_report import POLICIES, write_report
+from hwil.eval_report import DISPLAY_NAMES, POLICIES, write_report
 from hwil.train import load_checkpoint
 
 REPO_DIR = Path(__file__).resolve().parents[1]
@@ -26,11 +26,15 @@ def _checkpoint_path(data_root: Path, policy: str, seed: int) -> Path:
     return data_root / "runs" / policy / f"seed{seed}" / "best.pt"
 
 
-def _validate_checkpoints(config: Config, data_root: Path, dataset_dir: Path) -> Config:
+def _validate_checkpoints(
+    config: Config, data_root: Path, dataset_dir: Path, policies: tuple[str, ...]
+) -> Config:
     split_hash = compute_file_sha256(dataset_dir / "splits" / "split.json")
     expected_norm = Normalizer.load(dataset_dir / "splits" / "normalizer.json").to_dict()
     hashes = {}
-    for policy in POLICIES[1:]:
+    for policy in policies:
+        if policy == "expert":
+            continue
         for seed in config["evaluation"]["training_seeds"]:
             path = _checkpoint_path(data_root, policy, seed)
             checkpoint = torch.load(path, map_location="cpu", weights_only=True)
@@ -45,6 +49,15 @@ def _validate_checkpoints(config: Config, data_root: Path, dataset_dir: Path) ->
                 or run["seed"] != seed
             ):
                 raise ValueError(f"Checkpoint does not match evaluation data or settings: {path}")
+            if policy == "pixels":
+                observation = config["traffic_envs"]["normal"]["config"]["observation"]
+                # The resolved checkpoint YAML serializes the HighwayEnv tuple as a list.
+                expected = {**observation}
+                expected["observation_shape"] = list(observation["observation_shape"])
+                if run["env"]["config"]["observation"] != expected:
+                    raise ValueError(
+                        f"Checkpoint observation does not match pixel settings: {path}"
+                    )
             hashes[str(path.relative_to(data_root))] = compute_file_sha256(path)
     return {"split_sha256": split_hash, "checkpoint_sha256": hashes}
 
@@ -104,19 +117,30 @@ def run_evaluation(config: Config, data_root: Path, results_dir: Path) -> Path:
     """Write an auditable run directory and aggregate results."""
     started = perf_counter()
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-    run_dir = data_root / "eval" / f"closed_loop_v1_{timestamp}"
-    dataset_dir = data_root / "datasets" / config["data"]["version"]
+    version = config["data"]["version"]
+    run_dir = data_root / "eval" / f"closed_loop_{version}_{timestamp}"
+    dataset_dir = data_root / "datasets" / version
+    policies = tuple(config["evaluation"].get("policies", POLICIES))
+    if not policies or len(set(policies)) != len(policies) or set(policies) - DISPLAY_NAMES.keys():
+        raise ValueError("Evaluation requires distinct supported policy names")
+    observation = config["traffic_envs"]["normal"]["config"]["observation"]
+    if any(
+        (policy == "pixels") != (observation["type"] == "GrayscaleObservation")
+        for policy in policies
+        if policy != "expert"
+    ):
+        raise ValueError("Evaluation observation must match the learned policy input")
     metadata = load_dataset_metadata(dataset_dir)
     start, count = (config["evaluation"][key] for key in ("seed_start", "episodes"))
     seeds = held_out_seeds(start, count, (entry["seed"] for entry in metadata["episodes"]))
-    provenance = _validate_checkpoints(config, data_root, dataset_dir)
+    provenance = _validate_checkpoints(config, data_root, dataset_dir, policies)
     snapshot = save_run_config({**config, **provenance}, run_dir, repo_dir=REPO_DIR)
     git = load_config(snapshot)["git"]
     jobs = [
         (traffic, policy, training_seed, seed)
         for seed in seeds
         for traffic in config["traffic_envs"]
-        for policy in POLICIES
+        for policy in policies
         for training_seed in (
             [None] if policy == "expert" else config["evaluation"]["training_seeds"]
         )

@@ -1,0 +1,4 @@
+extends: eval_closed_loop.yaml
+data_config: data_pixels_v1.yaml
+evaluation:
+  policies: [expert, pixels]
