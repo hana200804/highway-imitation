@@ -119,6 +119,24 @@ def test_tokenizer_truncation_and_empty_text():
     assert not mask.any()
 
 
+def test_canonical_tokenizer_encodes_phrasing_by_command_and_round_trips():
+    pools = CONFIG["paraphrases"]
+    raw = WordTokenizer.fit(pools["train"], **CONFIG["tokenizer"])
+    tokenizer = WordTokenizer.from_dict(raw.with_canonical_commands(pools["train"]).to_dict())
+    encoded_commands = set()
+    for label in Instruction:
+        expected_ids, expected_mask = raw.encode(pools["train"][label][0])
+        encoded_commands.add(tuple(expected_ids))
+        for text in [*pools["train"][label], *pools["held_out"][label]]:
+            ids, mask = tokenizer.encode(text)
+            np.testing.assert_array_equal(ids, expected_ids)
+            np.testing.assert_array_equal(mask, expected_mask)
+    assert len(encoded_commands) == len(Instruction)
+    assert not tokenizer.encode("")[1].any()
+    assert tokenizer.to_dict()["version"] == WordTokenizer.CANONICAL_VERSION
+    assert raw.to_dict()["version"] == WordTokenizer.VERSION
+
+
 @pytest.fixture
 def validator():
     tokenizer = WordTokenizer.fit(CONFIG["paraphrases"]["train"], **CONFIG["tokenizer"])

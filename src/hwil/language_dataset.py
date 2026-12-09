@@ -32,6 +32,8 @@ def load_language_artifacts(
         != WordTokenizer.fit(snapshot["paraphrases"]["train"], **snapshot["tokenizer"]).to_dict()
     ):
         raise ValueError("Tokenizer does not match the annotation training vocabulary")
+    if config.get("language", {}).get("canonicalize_instructions", False):
+        tokenizer = tokenizer.with_canonical_commands(snapshot["paraphrases"]["train"])
     return tokenizer, snapshot
 
 
@@ -47,7 +49,10 @@ class LanguageWindowDataset(Dataset[dict[str, Any]]):
         *,
         split: str,
         seed: int,
+        instruction_dropout: float = 0.0,
     ) -> None:
+        if not 0 <= instruction_dropout <= 1:
+            raise ValueError("Instruction dropout must be between 0 and 1")
         pool = config["paraphrases"]["held_out" if split == "test" else "train"]
         with np.load(annotation_path, allow_pickle=False) as annotations:
             if not (
@@ -73,6 +78,9 @@ class LanguageWindowDataset(Dataset[dict[str, Any]]):
             for phrases in self._phrases
         ]
         self._train = split == "train"
+        self._instruction_dropout = instruction_dropout
+        self._drop_instruction = np.zeros(len(windows), dtype=bool)
+        self._empty_tokens = torch.full((tokenizer.max_length,), WordTokenizer.PAD_ID)
         self._wording = np.array(
             [self._phrases[label].index(text) for label, text in zip(self.labels, texts)]
         )
@@ -82,6 +90,8 @@ class LanguageWindowDataset(Dataset[dict[str, Any]]):
             rng = np.random.default_rng([self.seed, epoch])
             counts = np.array([len(phrases) for phrases in self._phrases])
             self._wording = rng.integers(counts[self.labels])
+            if self._instruction_dropout:
+                self._drop_instruction = rng.random(len(self)) < self._instruction_dropout
 
     def __len__(self) -> int:
         return len(self.windows)
@@ -89,7 +99,11 @@ class LanguageWindowDataset(Dataset[dict[str, Any]]):
     def __getitem__(self, index: int) -> dict[str, Any]:
         batch = self.windows[index]
         label = self.labels[index]
-        tokens = self._tokens[label][self._wording[index]]
+        tokens = (
+            self._empty_tokens
+            if self._drop_instruction[index]
+            else self._tokens[label][self._wording[index]]
+        )
         return {
             **batch,
             "instr_tokens": tokens,

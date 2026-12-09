@@ -305,12 +305,25 @@ dừng sớm. Các lệnh trên dùng bản sao dữ liệu đã có.
 
 ## EXP-24 — Điều kiện hóa policy ảnh bằng chỉ dẫn
 
-Chạy sau EXP-23 để có checkpoint đối chứng cùng seed và cùng split. `v2-pixels` giữ phân
-nhóm của các episode chung với v1 và thêm episode mới. Script Phase 7 tạo lại nhãn từ làn
-và tốc độ đã có trong NPZ, bỏ qua mảng ảnh. Nhãn khớp theo ID episode và mốc `t` của từng
-cửa sổ. Cách diễn đạt test được giữ riêng, tokenizer chỉ học từ nhóm train. Từ tương lai của
-quỹ đạo chuyên gia chỉ dùng để suy ra nhãn oracle cho huấn luyện và open-loop. Khi chạy
-closed-loop, chỉ dẫn được phát ở bước suy luận đầu tiên. [Nhãn và tokenizer Phase 7](language.md)
+**Lượt chạy `3758522` không hợp lệ.** Checkpoint EXP-23 và EXP-24 của cả ba seed lưu cùng
+thống kê chuẩn hóa waypoint và tốc độ ego. ADE val tốt nhất của EXP-24 nằm trong khoảng
+0,09081–0,10677 m, còn ADE test là 0,68122–1,78952 m. Val chỉ dùng các cách diễn đạt đã
+thấy trong train. Nhãn `KEEP_LANE` chiếm 88.421/95.200 cửa sổ train, tương ứng khoảng
+64,47% lượt lấy mẫu theo trọng số nghịch căn bậc hai tần suất. Chẩn đoán phát lại seed 0
+trên cùng ảnh tổng hợp và tốc độ 22 m/s cho thấy cả bốn câu giữ làn của train qua lớp
+an toàn, còn cả hai câu giữ lại bị từ chối với `INFEASIBLE_ACCEL`. Cùng ảnh ở 25 m/s,
+đầu vào rỗng cho tốc độ dọc suy ra từ waypoint đầu khoảng 98,67 m/s. Cách ghép token tự
+do đã cho cùng lệnh những biểu diễn khác nhau, và huấn luyện chưa có đầu vào rỗng. Chờ
+lượt chạy lại để đánh giá giả thuyết.
+
+Lượt chạy lại dùng checkpoint đối chứng EXP-23 có sẵn, cùng seed và cùng split. Tái sử
+dụng nhãn Phase 7 từ bản sao Drive, gồm ID episode, mốc `t` và văn bản. Bộ phân tích chỉ
+dẫn ánh xạ các cách diễn đạt được hỗ trợ về một câu đại diện lấy từ nhóm train của lớp
+thao tác tương ứng. Cùng ánh xạ được lưu trong tokenizer của checkpoint và dùng cho
+train, open-loop và closed-loop. Phép đo đánh giá khả năng điều khiển theo lớp chỉ dẫn
+do bộ phân tích cung cấp. Trong train, xác suất bỏ chỉ dẫn là 0,1 để mô hình thấy đầu vào
+rỗng. Đích waypoint và nhãn dùng để lấy mẫu theo lớp vẫn giữ nguyên. Tương lai của quỹ
+đạo chuyên gia chỉ dùng để suy ra nhãn oracle cho huấn luyện và open-loop.
 
 Policy dùng năm ảnh tới thời điểm hiện tại, tốc độ ego tại ảnh cuối và các token chỉ dẫn.
 Embedding từ được lấy trung bình trên token hợp lệ rồi kết hợp với embedding ảnh
@@ -326,15 +339,17 @@ lệ, so lệnh đúng với lệnh ngẫu nhiên và lệnh rỗng. [Kết qu�
 set -euo pipefail
 source /content/hwil-phase10-env.sh
 start_drive_sync
-runs="$HWIL_DATA_ROOT/runs/phase10-language-v2"
-summary="$HWIL_DATA_ROOT/eval/phase10-language-v2-summary"
+runs="$HWIL_DATA_ROOT/runs/phase10-language-v2-canonical"
+summary="$HWIL_DATA_ROOT/eval/phase10-language-v2-canonical-summary"
+labels="$HWIL_DATA_ROOT/datasets/v2-pixels/language"
 mkdir -p "$summary"
+for artifact in config.yaml tokenizer.json train.npz val.npz test.npz; do
+  test -s "$labels/$artifact"
+done
 for seed in 0 1 2; do
   test -s "$HWIL_DATA_ROOT/runs/phase10-speed-v2/pixels_speed/seed${seed}/best.pt"
 done
 
-.venv/bin/python scripts/label_instructions.py --config configs/language_pixels_v2.yaml \
-  --report-path "$summary/language_v2-pixels_labels.md" | tee "$summary/label_metrics.json"
 time train_three_seeds configs/model_pixels_speed_language.yaml "$runs" pixels_speed_language_v2-pixels
 
 for section in open closed; do
@@ -346,8 +361,7 @@ done
   --closed-run "$(head -n 1 "$summary/closed.log")" --results-dir "$summary"
 ```
 
-Dự trù 1–3 phút để gắn nhãn, 90–110 phút để train ba seed song song, 4–8 phút open-loop
-và 15–25 phút closed-loop trên Colab CPU High-RAM 8 vCPU, tổng khoảng 2–2,5 giờ sau EXP-23.
-Thời gian closed-loop phụ thuộc thời lượng rollout và chi phí render ảnh. Cách tính cặp theo
-seed cần đủ cả bốn chế độ, vì vậy nếu runtime bị thu hồi trong lúc đánh giá thì chạy lại
-phần open hoặc closed còn thiếu trước khi tạo báo cáo.
+Chạy khối khôi phục Drive ở trên trong checkout của commit đã sửa trước khi chạy ô EXP-24.
+Thư mục đầu ra của lượt mới tách riêng để lưu các số đo cũ. Nếu runtime bị thu hồi, dùng
+lại bản sao Drive và chạy tiếp phần open-loop hoặc closed-loop còn thiếu. Đối chiếu số dự
+đoán bị từ chối theo lý do trong `episodes.csv` cùng ADE theo lớp và tuân thủ theo cặp.

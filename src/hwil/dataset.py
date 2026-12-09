@@ -900,6 +900,7 @@ def make_dataloaders(
                 language_config,
                 split=name,
                 seed=loader_seed,
+                instruction_dropout=cfg["language"].get("instruction_dropout", 0.0),
             )
             for name, dataset in datasets.items()
         }
