@@ -7,11 +7,15 @@ from time import perf_counter
 
 import pygame
 import torch
-from eval_language import closed_loop_rows, write_rows
 
 from hwil.config import load_config, load_inherited_config, save_run_config
 from hwil.dataset import Normalizer, compute_file_sha256, load_dataset_metadata
 from hwil.eval import held_out_seeds, load_eval_config
+
+if __package__:
+    from .eval_language import closed_loop_rows, write_rows
+else:
+    from eval_language import closed_loop_rows, write_rows
 
 REPO = Path(__file__).resolve().parents[1]
 CONFIG = REPO / "configs" / "eval_language_pixels_v2.yaml"
@@ -22,9 +26,11 @@ def main() -> None:
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--no-language-checkpoint", type=Path, required=True)
-    parser.add_argument("--seed", type=int, required=True, choices=(0, 1, 2))
+    parser.add_argument("--seed", type=int, required=True, help="Training seed of both checkpoints")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.seed < 0:
+        parser.error("--seed must be nonnegative")
 
     started = perf_counter()
     config = load_inherited_config(CONFIG)

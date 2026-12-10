@@ -26,6 +26,9 @@ CONFIG = REPO / "configs" / "maneuver_ablation.yaml"
 def load_training_subset(
     dataset: Path, checkpoint: dict, episode_count: int | None, *, subset_seed: int | None = None
 ) -> tuple[LanguageWindowDataset, list[EpisodeId]]:
+    """Load all train episodes or draw a reproducible episode subset."""
+    if episode_count is not None and subset_seed is None:
+        raise ValueError("A training episode subset requires a sampling seed")
     config = checkpoint["run_config"]
     split_path = dataset / "splits" / "split.json"
     split_hash = compute_file_sha256(split_path)
@@ -40,8 +43,6 @@ def load_training_subset(
     if episode_count is not None:
         if not 1 <= episode_count <= len(episode_ids):
             raise ValueError(f"Expected 1 to {len(episode_ids)} training episodes")
-        if subset_seed is None:
-            raise ValueError("A training episode subset requires a sampling seed")
         indices = np.random.default_rng(subset_seed).choice(
             len(episode_ids), episode_count, replace=False
         )
