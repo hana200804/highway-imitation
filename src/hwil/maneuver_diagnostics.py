@@ -62,9 +62,7 @@ class TracingInstructionSource:
         self.inner.before_predict(env, step, batch)
         token_ids = tuple(int(v) for v in batch["instr_tokens"][0].tolist())
         mask_sum = int(batch["instr_mask"][0].sum().item())
-        ego_speed = (
-            float(batch["ego_speed"][0, 0].item()) if "ego_speed" in batch else None
-        )
+        ego_speed = float(batch["ego_speed"][0, 0].item()) if "ego_speed" in batch else None
         self.inputs_by_step[step] = PredictorInputRecord(
             step=step,
             elapsed_before=elapsed_before,
@@ -130,9 +128,7 @@ def analyze_waypoints(
         raw_steering = 0.0
     else:
         alpha = math.atan2(float(target_pt[1]), float(target_pt[0]))
-        raw_steering = math.atan2(
-            2.0 * controller.config.wheelbase_m * math.sin(alpha), pt_norm
-        )
+        raw_steering = math.atan2(2.0 * controller.config.wheelbase_m * math.sin(alpha), pt_norm)
 
     return {
         "wp_x10_m": float(pts[-1, 0]),
@@ -352,9 +348,7 @@ def capture_t6_pixel_history(config: Config, env_seed: int) -> tuple[np.ndarray,
             if step <= history_frames:
                 obs, _, _, _, _ = wrapped.step(np.zeros(2, dtype=np.float32))
         stacked = np.stack(frames)
-        pixel_hist = build_pixel_history(
-            stacked, t=len(stacked) - 1, history_frames=history_frames
-        )
+        pixel_hist = build_pixel_history(stacked, t=len(stacked) - 1, history_frames=history_frames)
         return pixel_hist, float(env.vehicle.speed), int(env.vehicle.lane_index[2])
 
 
@@ -551,9 +545,7 @@ def summarize_train_split_geometry(
             centered = (np.abs(anchor_lat[idx]) < 0.1) & (np.abs(anchor_hdg[idx]) < 0.01)
             entry["centered_straight_count"] = int(centered.sum())
             if centered.any():
-                entry["centered_mean_y_m"] = [
-                    float(v) for v in xy[centered, :, 1].mean(axis=0)
-                ]
+                entry["centered_mean_y_m"] = [float(v) for v in xy[centered, :, 1].mean(axis=0)]
                 entry["centered_median_y_m"] = [
                     float(v) for v in np.median(xy[centered, :, 1], axis=0)
                 ]

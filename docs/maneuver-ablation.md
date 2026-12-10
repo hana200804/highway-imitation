@@ -3,7 +3,8 @@
 EXP-24 chạy đúng lệnh đạt 0/20 lượt sang phải và 0/25 lượt tăng tốc với checkpoint
 seed 0. Tập train gốc có 1.726 cửa sổ sang phải và 1.960 cửa sổ tăng tốc trên tổng số
 95.200 cửa sổ. Thử nghiệm này kiểm tra liệu tăng tỷ trọng của hai lớp đó khi fine-tune
-có cải thiện hành vi closed-loop hay không. [Kết quả EXP-24](../results/language_pixels_v2.md)
+có cải thiện hành vi closed-loop hay không. [Kết quả EXP-24](../results/language_pixels_v2.md) ·
+[Chẩn đoán và replay từng bước](exp24-maneuver-diagnostics.md)
 
 ## Phương pháp
 

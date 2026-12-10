@@ -1,5 +1,7 @@
 # Chẩn đoán nguyên nhân EXP-24 thất bại `LANE_RIGHT` và `SPEED_UP` trong closed-loop
 
+[Kết quả thử tăng trọng số lấy mẫu trên ba seed trong EXP-25](maneuver-ablation.md)
+
 ## 1. Tóm tắt kết quả chẩn đoán
 
 Trong lượt đo chính EXP-24 (`seed 0`, mật độ `normal`, 100 episode ghép cặp `100000`–`100099`), policy Pixel CNN có tốc độ ego và chỉ dẫn chuẩn hóa đạt 12/15 `LANE_LEFT` (80%) và 20/20 `SLOW_DOWN` (100%), nhưng đạt **0/20 `LANE_RIGHT` (0%)** và **0/25 `SPEED_UP` (0%)**, dù open-loop ADE của `LANE_RIGHT` (0,9130 m) tương đương `LANE_LEFT` (0,9269 m) và `SPEED_UP` (0,2032 m) tương đương `SLOW_DOWN` (0,2111 m).

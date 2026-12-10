@@ -94,9 +94,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         _write_csv(args.out_dir / "multiseed_episodes_summary.csv", multiseed_summary)
 
     # 2. Load required checkpoints once.
-    needed_seeds = sorted(
-        {seed for seed, _, _ in args.trace_cases} | set(args.probe_train_seeds)
-    )
+    needed_seeds = sorted({seed for seed, _, _ in args.trace_cases} | set(args.probe_train_seeds))
     loaded: dict[int, tuple[Any, dict[str, Any], Normalizer]] = {}
     for seed in needed_seeds:
         ckpt_path = args.runs_dir / f"seed{seed}" / "best.pt"
@@ -176,9 +174,7 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     # 5. Optional exact train split geometry summary.
     train_geometry = (
-        summarize_train_split_geometry(args.dataset_dir)
-        if args.dataset_dir is not None
-        else None
+        summarize_train_split_geometry(args.dataset_dir) if args.dataset_dir is not None else None
     )
     if train_geometry is not None:
         (args.out_dir / "train_geometry.json").write_text(
