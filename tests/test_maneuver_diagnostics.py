@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 import csv
+from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
+from highway_env.envs.common.action import ContinuousAction
 
-from hwil.config import load_inherited_config
+from hwil.config import load_config, load_inherited_config
 from hwil.controller import PurePursuitController
 from hwil.dataset import Normalizer
 from hwil.eval import StepTelemetry, evaluate_episode, load_eval_config
-from hwil.language import Instruction, WordTokenizer
+from hwil.language import EgoState, Instruction, InstructionValidator, Scene, WordTokenizer
+from hwil.language_eval import InstructionRollout
 from hwil.maneuver_diagnostics import (
+    TracingInstructionSource,
     analyze_waypoints,
+    capture_t6_pixel_history,
     summarize_episodes_csv,
     trace_language_episode,
 )
@@ -174,6 +180,78 @@ def test_trace_language_episode_tracks_validator_inputs_and_window_fallback():
     if 8 in by_step:
         assert by_step[8]["in_response_window"] is False
         assert by_step[8]["predictor_input_decoded"] == "keep your lane"
+
+
+def test_trace_no_language_records_speed_without_instruction_tensors(monkeypatch):
+    language = load_config(CONFIGS / "language.yaml")
+    phrases = language["paraphrases"]
+    tokenizer = WordTokenizer.fit(phrases["train"], **language["tokenizer"])
+    monkeypatch.setattr(
+        "hwil.language_eval.instruction_scene", lambda env: (EgoState(1, 20), Scene(3, 30))
+    )
+    rollout = InstructionRollout(
+        lambda env: phrases["held_out"][Instruction.KEEP_LANE][0],
+        InstructionValidator(tokenizer),
+        phrases["held_out"],
+        mode="no_language",
+        seed=0,
+        response_steps=2,
+        speed_delta_mps=1.0,
+    )
+    tracer = TracingInstructionSource(rollout, tokenizer)
+    batch = {"ego_speed": torch.tensor([[20.0]])}
+    tracer.before_predict(None, 6, batch)
+
+    record = tracer.inputs_by_step[6]
+    assert set(batch) == {"ego_speed"}
+    assert record.token_ids == ()
+    assert record.decoded_tokens is None
+    assert record.mask_sum == 0
+    assert record.ego_speed_input == 20.0
+    assert record.in_response_window
+    assert tracer.metrics()["instruction_accepted"]
+
+
+@pytest.mark.parametrize("ending", [None, "terminated", "truncated", "crashed"])
+def test_capture_t6_uses_physical_idle_and_stops_on_episode_end(monkeypatch, ending):
+    action_config = {"type": "ContinuousAction", "acceleration_range": (-2.0, 6.0)}
+    config = {
+        "traffic_envs": {"normal": {"id": "highway-v0", "config": {}}},
+        "learned_action": action_config,
+        "closed_loop": {"duration_s": 2.0},
+        "sequence": {"history_frames": 5},
+    }
+    ego = SimpleNamespace(speed=20.0, lane_index=("0", "1", 2), crashed=False)
+    env = SimpleNamespace(vehicle=ego)
+    env.action_type = ContinuousAction(env, acceleration_range=action_config["acceleration_range"])
+    actions = []
+
+    def observation(step):
+        return np.array([[[0, step + 1]]], dtype=np.uint8)
+
+    def step(action):
+        actions.append(action)
+        control = env.action_type.get_action(action)
+        ego.speed += control["acceleration"]
+        ego.crashed = ending == "crashed"
+        return observation(len(actions)), 0.0, ending == "terminated", ending == "truncated", {}
+
+    wrapped = SimpleNamespace(unwrapped=env, reset=lambda seed: (observation(0), {}), step=step)
+    monkeypatch.setattr(
+        "hwil.maneuver_diagnostics.gym.make", lambda *args, **kwargs: nullcontext(wrapped)
+    )
+
+    if ending:
+        with pytest.raises(ValueError, match="seed 42 ended at warmup step 1"):
+            capture_t6_pixel_history(config, env_seed=42)
+        assert len(actions) == 1
+    else:
+        pixels, speed, lane = capture_t6_pixel_history(config, env_seed=42)
+        np.testing.assert_array_equal(pixels[:, 0, 1], [2, 3, 4, 5, 6])
+        assert speed == 20.0
+        assert lane == 2
+        assert len(actions) == 5
+    np.testing.assert_array_equal(actions, [[-0.5, 0.0]] * len(actions))
 
 
 def test_summarize_episodes_csv(tmp_path: Path):
