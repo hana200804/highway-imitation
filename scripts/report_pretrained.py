@@ -7,25 +7,82 @@ from pathlib import Path
 from statistics import mean, stdev
 
 from hwil.config import Config, load_config, load_inherited_config
-from scripts.report_language import (
-    LABELS,
-    mcnemar_maneuvers,
-    read_rows,
-    summarize_closed,
-    summarize_open,
-)
+
+if __package__:
+    from .report_language import (
+        LABELS,
+        mcnemar_maneuvers,
+        read_rows,
+        summarize_closed,
+        summarize_open,
+    )
+else:
+    from report_language import (
+        LABELS,
+        mcnemar_maneuvers,
+        read_rows,
+        summarize_closed,
+        summarize_open,
+    )
 
 REPO = Path(__file__).resolve().parents[1]
+PROVENANCE_KEYS = ("model_id", "revision", "embedding_sha256")
+
+
+def _extract_provenance(record: Config, source: Path | str) -> Config:
+    raw = record.get("embedding_provenance")
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError(f"Missing embedding_provenance in {source}")
+    normalized = {}
+    for modality, details in sorted(raw.items()):
+        if not isinstance(details, dict):
+            raise ValueError(f"Invalid embedding_provenance for {modality} in {source}")
+        entry = {}
+        for key in PROVENANCE_KEYS:
+            value = details.get(key)
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"Missing {key} in {modality} embedding_provenance in {source}")
+            entry[key] = value
+        normalized[modality] = entry
+    return normalized
+
+
+def _consistent_provenance(records: list[tuple[Config, Path | str]]) -> Config:
+    if not records:
+        raise ValueError("No runs to verify embedding_provenance")
+    expected = _extract_provenance(*records[0])
+    for record, source in records[1:]:
+        if _extract_provenance(record, source) != expected:
+            raise ValueError(f"Inconsistent embedding_provenance in {source}")
+    return expected
 
 
 def vision_summary(runs: Path, settings: Config) -> tuple[list[Config], Config]:
     rows = []
+    measurements = []
     for seed in settings["training_seeds"]:
         run = runs / "pixels_speed" / f"seed{seed}" / "final_metrics.json"
         measurement = json.loads(run.read_text(encoding="utf-8"))
         if measurement["seed"] != seed:
             raise ValueError(f"Unexpected training seed in {run}")
-        rows.append({"scope": "vision_seed", **measurement, "git": measurement["git"]["commit"]})
+        measurements.append((measurement, run))
+    provenance = _consistent_provenance(measurements)
+    if "vision" not in provenance:
+        raise ValueError("Vision runs must record vision embedding_provenance")
+    provenance_json = json.dumps(provenance, sort_keys=True)
+    for measurement, _ in measurements:
+        rows.append(
+            {
+                "scope": "vision_seed",
+                **{
+                    key: value
+                    for key, value in measurement.items()
+                    if key != "embedding_provenance"
+                },
+                "git": measurement["git"]["commit"],
+                "embedding_provenance": provenance_json,
+            }
+        )
     scores = [row["test_ade_m"] for row in rows]
     limit = settings["vision_test_ade_max_m"]
     summary = {
@@ -34,8 +91,10 @@ def vision_summary(runs: Path, settings: Config) -> tuple[list[Config], Config]:
         "test_ade_m_std": stdev(scores),
         "exp23_test_ade_m": limit,
         "competitive": mean(scores) <= limit,
+        "embedding_provenance": provenance,
     }
-    return [*rows, summary], summary
+    gate_row = {**summary, "embedding_provenance": provenance_json}
+    return [*rows, gate_row], summary
 
 
 def _with_fallback(summary: Config, episodes: list[Config]) -> Config:
@@ -60,8 +119,20 @@ def _with_fallback(summary: Config, episodes: list[Config]) -> Config:
 def language_summary(
     open_run: Path, closed_run: Path, settings: Config
 ) -> tuple[list[Config], Config]:
-    open_config = load_config(open_run / "config.yaml")["config"]
-    closed_config = load_config(closed_run / "config.yaml")["config"]
+    open_config_path = open_run / "config.yaml"
+    closed_config_path = closed_run / "config.yaml"
+    training_path = open_run / "training.json"
+    open_config = load_config(open_config_path)["config"]
+    closed_config = load_config(closed_config_path)["config"]
+    training_runs = json.loads(training_path.read_text(encoding="utf-8"))
+    provenance = _consistent_provenance(
+        [
+            *((row, f"{training_path}[seed{row['seed']}]") for row in training_runs),
+            (open_config, open_config_path),
+            (closed_config, closed_config_path),
+        ]
+    )
+    provenance_json = json.dumps(provenance, sort_keys=True)
     open_results = summarize_open(
         read_rows(open_run / "open_loop.csv"), open_config["training_seeds"]
     )
@@ -91,7 +162,7 @@ def language_summary(
             "best_epoch": row["best_epoch"],
             "git": row["git"]["commit"],
         }
-        for row in json.loads((open_run / "training.json").read_text(encoding="utf-8"))
+        for row in training_runs
     ]
     wall = {
         f"{name}_seconds": float((path / "wall_clock_seconds.txt").read_text(encoding="utf-8"))
@@ -106,6 +177,7 @@ def language_summary(
     summary = {
         "passes": passed,
         "alpha": alpha,
+        "embedding_provenance": provenance,
         "maneuvers": maneuvers,
         "paired": pairs,
         "training": training,
@@ -123,6 +195,7 @@ def language_summary(
             "scope": "gate",
             "passes": passed,
             "alpha": alpha,
+            "embedding_provenance": provenance_json,
             **wall,
         },
     ], summary

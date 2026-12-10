@@ -73,6 +73,8 @@ def main() -> None:
         "train_seconds": train_seconds,
         **score_splits(model, loaders, normalizer),
     }
+    if "embedding_provenance" in checkpoint:
+        metrics["embedding_provenance"] = checkpoint["embedding_provenance"]
     result = json.dumps(metrics, indent=2, allow_nan=False)
     pending = run_dir / "final_metrics.json.tmp"
     pending.write_text(result + "\n", encoding="utf-8")

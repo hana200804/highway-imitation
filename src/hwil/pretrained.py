@@ -19,7 +19,14 @@ def file_sha256(path: Path) -> str:
 
 def cache_path(config: Config, data_root: Path, modality: str) -> Path:
     revision = config["pretrained"]["revision"]
-    return data_root / "embeddings" / config["data"]["version"] / revision / f"{modality}.npz"
+    precision = config["pretrained"]["precision"]
+    return (
+        data_root
+        / "embeddings"
+        / config["data"]["version"]
+        / revision
+        / f"{modality}_{precision}.npz"
+    )
 
 
 def cache_source(config: Config, dataset_dir: Path, modality: str) -> Config:
