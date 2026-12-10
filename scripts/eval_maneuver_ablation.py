@@ -1,4 +1,4 @@
-"""Replay one arm of the EXP-24 follow-up on its original held-out scenarios."""
+"""Replay one arm of an EXP-24 follow-up on held-out scenarios."""
 
 import argparse
 import json
@@ -27,6 +27,8 @@ def main() -> None:
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--no-language-checkpoint", type=Path, required=True)
     parser.add_argument("--seed", type=int, required=True, help="Training seed of both checkpoints")
+    parser.add_argument("--seed-start", type=int, help="First seed of a reserved scenario range")
+    parser.add_argument("--lookahead-config", type=Path, help="Override the Pure Pursuit gain")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.seed < 0:
@@ -36,6 +38,18 @@ def main() -> None:
     config = load_inherited_config(CONFIG)
     config.update(load_eval_config(CONFIG.parent / config["eval_config"]))
     config["closed_loop"]["checkpoint_seed"] = args.seed
+    if args.seed_start is not None:
+        config["evaluation"]["seed_start"] = args.seed_start
+    if args.lookahead_config is not None:
+        override = load_config(args.lookahead_config)
+        controller = override.get("controller")
+        if (
+            override.keys() != {"controller"}
+            or not isinstance(controller, dict)
+            or controller.keys() != {"lookahead_gain_s"}
+        ):
+            parser.error("A lookahead config must contain only controller.lookahead_gain_s")
+        config["controller"].update(controller)
     torch.set_num_threads(config["num_threads"])
     pygame.display.init()
 
