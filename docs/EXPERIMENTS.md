@@ -371,7 +371,7 @@ Bốn GIF có tổng dung lượng 1.153.068 byte. Trong lượt xuất trên Wi
 | **Giả thuyết** | Trọng số lấy mẫu gấp bốn cho hai lớp mục tiêu có thể tăng tỷ lệ hoàn tất closed-loop so với fine-tune giữ nguyên trọng số lớp. |
 | **Config** | Baseline EXP-24 và hai lượt fine-tune ghép cặp từ cùng checkpoint của từng seed 0–2. Đánh giá trên 100 môi trường `normal` theo EXP-24. |
 | **Dữ liệu** | Bản sao Drive của `v2-pixels` với split gốc. Fine-tune trên cùng 128 episode train. |
-| **Lệnh chạy** | [Quy trình tái lập](maneuver-ablation.md#tái-lập) |
+| **Lệnh chạy** | [Quy trình tái lập](maneuver-ablation.md#các-lệnh-powershell-đã-chạy) |
 | **Kết quả** | Matched và targeted cùng đạt 28/60 lượt sang phải và 0/75 lượt tăng tốc. Targeted thắng 5 cặp và thua 5 cặp ở sang phải. Va chạm là 25/300 với targeted và 21/300 với matched. [Bảng theo seed và lớp](../results/maneuver_ablation_v1.csv) |
 | **Kết luận** | Phép thử chưa cho thấy lợi ích của tăng trọng số. Toàn bộ 1.960 cửa sổ train tăng tốc bắt đầu ở tốc độ không quá 22,78 m/s, còn bài đo phát lệnh ở 25 m/s. |
 
