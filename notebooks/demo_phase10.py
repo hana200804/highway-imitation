@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from functools import partial
 from math import ceil
 from pathlib import Path
 from typing import Any
@@ -15,16 +15,13 @@ from urllib.parse import urlparse
 
 import numpy as np
 import torch
-from highway_env.envs.common.abstract import AbstractEnv
-from highway_env.vehicle.kinematics import Vehicle
-from matplotlib import patches, transforms
-from matplotlib.axes import Axes
+from matplotlib import patches
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
-from hwil.config import Config, load_inherited_config
+from hwil.config import Config, git_provenance, load_inherited_config
 from hwil.dataset import Normalizer, compute_file_sha256
-from hwil.eval import EgoSnapshot, StepTelemetry, evaluate_episode, load_eval_config
+from hwil.eval import EgoSnapshot, StepTelemetry, load_eval_config
 from hwil.language import (
     EgoState,
     Instruction,
@@ -33,13 +30,13 @@ from hwil.language import (
     ValidatorConfig,
     WordTokenizer,
 )
-from hwil.language_eval import InstructionRollout
-from hwil.maneuver_diagnostics import TracingInstructionSource, select_feasible_request
+from hwil.maneuver_diagnostics import trace_language_episode
 from hwil.replay_plot import (
-    WINDOW_AHEAD_M,
-    WINDOW_BEHIND_M,
-    WINDOW_HEIGHT_M,
+    FrameSnapshot,
+    SceneFrame,
+    SceneRecorder,
     VehicleBox,
+    render_snapshot_rgb,
     save_gif,
 )
 from hwil.safety import SafetyReason
@@ -53,6 +50,7 @@ DEFAULT_CHECKPOINT_REL_PATH = Path(
 )
 DEFAULT_EVAL_CONFIG = _REPO / "configs" / "eval_language_pixels_v2.yaml"
 DEFAULT_SCENARIO_SEED = 100001
+_REMOTE_SCHEMES = {"http", "https", "ftp", "ftps", "s3", "gs"}
 
 _SAFETY_COLORS: dict[str, str] = {
     "WARMUP": "#94a3b8",
@@ -65,16 +63,6 @@ _SAFETY_COLORS: dict[str, str] = {
     SafetyReason.NAN_OR_INF.value: "#7f1d1d",
     SafetyReason.BAD_SHAPE.value: "#be123c",
 }
-
-
-@dataclass(frozen=True)
-class SceneFrame:
-    """Lightweight pre-step road snapshot captured without deep-copying pygame viewers."""
-
-    lane_centers_y: tuple[float, ...]
-    lane_width_m: float
-    ego: VehicleBox
-    neighbors: tuple[VehicleBox, ...]
 
 
 @dataclass(frozen=True)
@@ -119,76 +107,35 @@ class EpisodeRun:
     steps: list[StepRecord]
 
 
-class _SceneRecorder:
-    """Read-only RolloutHook that records lightweight VehicleBox poses before each step."""
-
-    def __init__(self) -> None:
-        self.frames: list[SceneFrame] = []
-
-    def start(self, env: AbstractEnv, seed: int) -> None:
-        del env, seed
-        self.frames.clear()
-
-    def action(self, env: AbstractEnv, action: np.ndarray) -> np.ndarray:
-        ego = env.vehicle
-        lane_indices = env.road.network.all_side_lanes(ego.lane_index)
-        lanes = [env.road.network.get_lane(idx) for idx in lane_indices]
-        lane_centers = tuple(float(lane.start[1]) for lane in lanes)
-        lane_width = float(lanes[0].width) if lanes else 4.0
-
-        x_min = float(ego.position[0]) - WINDOW_BEHIND_M - Vehicle.LENGTH
-        x_max = float(ego.position[0]) + WINDOW_AHEAD_M + Vehicle.LENGTH
-        neighbors = tuple(
-            VehicleBox(
-                x=float(other.position[0]),
-                y=float(other.position[1]),
-                heading=float(other.heading),
-                speed=float(other.speed),
-                length=other.LENGTH,
-                width=other.WIDTH,
-                crashed=bool(other.crashed),
-            )
-            for other in env.road.vehicles
-            if other is not ego and x_min <= float(other.position[0]) <= x_max
+def _reject_remote_url(value: str | Path, *, field: str) -> str:
+    raw = str(value).strip()
+    normalized = raw.replace("\\", "/")
+    parsed = urlparse(normalized)
+    if parsed.scheme.lower() in _REMOTE_SCHEMES or "://" in normalized:
+        raise ValueError(
+            f"Remote URL downloads are disabled ({field}); "
+            "provide a local or mounted Google Drive path."
         )
-        self.frames.append(
-            SceneFrame(
-                lane_centers_y=lane_centers,
-                lane_width_m=lane_width,
-                ego=VehicleBox(
-                    x=float(ego.position[0]),
-                    y=float(ego.position[1]),
-                    heading=float(ego.heading),
-                    speed=float(ego.speed),
-                    length=ego.LENGTH,
-                    width=ego.WIDTH,
-                    crashed=bool(ego.crashed),
-                ),
-                neighbors=neighbors,
-            )
-        )
-        return action
-
-    def finish(self, *, terminated: bool, truncated: bool) -> None:
-        del terminated, truncated
+    return raw
 
 
 def resolve_checkpoint_path(
     checkpoint_path: str | Path,
     *,
-    backup_root: Path = DEFAULT_DRIVE_BACKUP_ROOT,
+    backup_root: str | Path = DEFAULT_DRIVE_BACKUP_ROOT,
 ) -> Path:
     """Resolve a local or mounted Google Drive checkpoint path and reject remote URLs."""
-    raw = str(checkpoint_path).strip()
-    if not raw:
+    raw_ckpt = _reject_remote_url(checkpoint_path, field="checkpoint")
+    raw_root = _reject_remote_url(backup_root, field="backup_root")
+    if not raw_ckpt:
         raise ValueError("Checkpoint path must not be empty.")
-    parsed = urlparse(raw)
-    if parsed.scheme in {"http", "https", "ftp", "ftps", "s3", "gs"} or "://" in raw:
-        raise ValueError(
-            "Remote URL downloads are disabled; provide a local or mounted Google Drive path."
-        )
-    candidate = Path(raw)
-    resolved = candidate if candidate.is_absolute() else backup_root / candidate
+    candidate = Path(raw_ckpt)
+    if candidate.is_absolute():
+        resolved = candidate
+    else:
+        if not raw_root:
+            raise ValueError("Backup root must not be empty for a relative checkpoint path.")
+        resolved = Path(raw_root) / candidate
     if not resolved.is_file():
         raise FileNotFoundError(
             f"Checkpoint file not found: {resolved}. "
@@ -197,9 +144,23 @@ def resolve_checkpoint_path(
     return resolved.resolve()
 
 
-def validate_phase10_checkpoint(checkpoint: Mapping[str, Any]) -> dict[str, Any]:
-    """Verify that a loaded checkpoint is a Phase 10 pixel+speed+language checkpoint."""
-    model_cfg = checkpoint.get("model_config", {}).get("model", {})
+def _normalize_observation_config(obs: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(obs, Mapping):
+        return None
+    normalized = dict(obs)
+    if "observation_shape" in normalized:
+        normalized["observation_shape"] = list(normalized["observation_shape"])
+    return normalized
+
+
+def validate_phase10_checkpoint(
+    checkpoint: Mapping[str, Any],
+    *,
+    eval_config: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Verify a Phase 10 pixel+speed+language checkpoint and match it against eval_config."""
+    model_config = checkpoint.get("model_config", {})
+    model_cfg = model_config.get("model", {})
     if model_cfg.get("type") != "pixels_speed" or not model_cfg.get("language"):
         raise ValueError(
             "Expected a Phase 10 pixels_speed language checkpoint "
@@ -208,9 +169,28 @@ def validate_phase10_checkpoint(checkpoint: Mapping[str, Any]) -> dict[str, Any]
     for required_key in ("tokenizer", "normalization_stats", "run_config"):
         if required_key not in checkpoint:
             raise ValueError(f"Checkpoint is missing required field: {required_key!r}")
-    tokenizer_payload = checkpoint["tokenizer"]
-    tokenizer_version = tokenizer_payload.get("version")
+
     run_cfg = checkpoint["run_config"]
+    if eval_config is not None:
+        if model_config.get("sequence") != eval_config["sequence"]:
+            raise ValueError(
+                "Checkpoint sequence config does not match evaluation settings: "
+                f"checkpoint={model_config.get('sequence')!r}, "
+                f"expected={eval_config['sequence']!r}"
+            )
+        expected_obs = _normalize_observation_config(
+            eval_config["traffic_envs"]["normal"]["config"]["observation"]
+        )
+        ckpt_obs = _normalize_observation_config(
+            run_cfg.get("env", {}).get("config", {}).get("observation")
+        )
+        if ckpt_obs != expected_obs:
+            raise ValueError(
+                "Checkpoint observation does not match pixel evaluation settings: "
+                f"checkpoint={ckpt_obs!r}, expected={expected_obs!r}"
+            )
+
+    tokenizer_version = checkpoint["tokenizer"].get("version")
     git_info = checkpoint.get("git", {})
     return {
         "model_class": checkpoint.get("model_class", "PixelPolicy"),
@@ -233,61 +213,38 @@ def run_single_episode(
     mode: str,
     instruction_text: str | None = None,
 ) -> EpisodeRun:
-    """Run one closed-loop episode via hwil.eval.evaluate_episode with StepObserver telemetry."""
+    """Run one closed-loop episode via hwil.maneuver_diagnostics.trace_language_episode."""
     if mode not in {"correct", "empty"}:
         raise ValueError(f"Expected mode 'correct' or 'empty', got {mode!r}")
 
-    closed = config["closed_loop"]
-    normal = config["traffic_envs"]["normal"]
-    env_settings = {
-        **normal["config"],
-        "action": config["learned_action"],
-        "duration": closed["duration_s"],
-    }
     dt = float(config["sequence"]["dt"])
-    horizon = ceil(env_settings["duration"] * env_settings["policy_frequency"])
-
-    tokenizer = WordTokenizer.from_dict(checkpoint["tokenizer"])
-    annotation = checkpoint["run_config"]["language"]["annotations"]
-    phrases = annotation["paraphrases"]["held_out"]
-    validator_config = ValidatorConfig(**annotation["validator"])
-    validator = InstructionValidator(tokenizer, validator_config)
-
-    seed_start = config["evaluation"]["seed_start"]
-    draw_seed = config["ablation_seed"] + env_seed
-    if instruction_text is not None:
-
-        def source(env: AbstractEnv, text: str = instruction_text) -> str:
-            del env
-            return text
-    else:
-        source = partial(
-            select_feasible_request,
-            preferred=(env_seed - seed_start) % len(Instruction),
-            pools=phrases,
-            validator=validator,
-            seed=draw_seed,
-        )
-
-    rollout = InstructionRollout(
-        source,
-        validator,
-        phrases,
-        mode=mode,
-        seed=draw_seed,
-        response_steps=closed["response_steps"],
-        speed_delta_mps=closed["speed_delta_mps"],
+    horizon = ceil(
+        config["closed_loop"]["duration_s"]
+        * config["traffic_envs"]["normal"]["config"]["policy_frequency"]
     )
-    tracing_source = TracingInstructionSource(rollout, tokenizer)
-    recorder = _SceneRecorder()
-    steps: list[StepRecord] = []
+    recorder = SceneRecorder()
+    telemetries: list[StepTelemetry] = []
 
-    def on_step(telemetry: StepTelemetry) -> None:
-        inp = tracing_source.inputs_by_step.get(telemetry.step)
+    def capture_step(telemetry: StepTelemetry) -> None:
+        recorder.finalize_step()
+        telemetries.append(telemetry)
+
+    diag = trace_language_episode(
+        config,
+        checkpoint,
+        model,
+        normalizer,
+        training_seed=int(checkpoint.get("run_config", {}).get("seed", 0)),
+        env_seed=env_seed,
+        mode=mode,
+        instruction_text=instruction_text,
+        hook=recorder,
+        step_observer=capture_step,
+    )
+
+    steps: list[StepRecord] = []
+    for idx, (telemetry, row) in enumerate(zip(telemetries, diag.steps, strict=True)):
         reason = telemetry.safety_reason or "UNKNOWN"
-        scene = (
-            recorder.frames[telemetry.step - 1] if telemetry.step <= len(recorder.frames) else None
-        )
         steps.append(
             StepRecord(
                 step=telemetry.step,
@@ -303,25 +260,18 @@ def run_single_episode(
                 lane_changed=telemetry.recorded.lane_changed,
                 terminated=telemetry.terminated,
                 truncated=telemetry.truncated,
-                decoded_input=inp.decoded_tokens if inp is not None else None,
-                in_response_window=inp.in_response_window if inp is not None else False,
-                scene=scene,
+                decoded_input=row["predictor_input_decoded"],
+                in_response_window=bool(row["in_response_window"]),
+                scene=recorder.frames[idx] if idx < len(recorder.frames) else None,
             )
         )
 
-    metrics = evaluate_episode(
-        {**config, "env": {"id": normal["id"], "config": env_settings}},
-        env_seed,
-        (model, normalizer),
-        instruction_source=tracing_source,
-        hook=recorder,
-        step_observer=on_step,
-    )
-
-    decision = rollout.decision
-    issue_record = (
-        tracing_source.inputs_by_step.get(rollout.issue_step)
-        if rollout.issue_step is not None
+    vs = diag.validator_summary
+    issue_step = vs["issue_step"]
+    by_step = {row["step"]: row for row in diag.steps}
+    canonical_decoded = (
+        by_step[issue_step]["predictor_input_decoded"]
+        if issue_step is not None and issue_step in by_step
         else None
     )
     return EpisodeRun(
@@ -329,21 +279,15 @@ def run_single_episode(
         env_seed=env_seed,
         horizon=horizon,
         dt=dt,
-        requested_text=rollout.request,
-        requested_instruction=(
-            decision.parsed_instruction.value
-            if decision is not None and decision.parsed_instruction is not None
-            else None
-        ),
-        input_text=rollout.input_text,
-        input_instruction=(
-            rollout.input_instruction.value if rollout.input_instruction is not None else None
-        ),
-        canonical_decoded=issue_record.decoded_tokens if issue_record is not None else None,
-        validator_accepted=bool(decision is not None and decision.accepted),
-        validator_reason=decision.reason.value if decision is not None else None,
-        issue_step=rollout.issue_step,
-        metrics=metrics,
+        requested_text=vs["requested_text"],
+        requested_instruction=vs["parsed_instruction"],
+        input_text=vs["input_text"],
+        input_instruction=vs["input_instruction"],
+        canonical_decoded=canonical_decoded,
+        validator_accepted=bool(vs["accepted"]),
+        validator_reason=vs["reason"],
+        issue_step=issue_step,
+        metrics=diag.episode_metrics,
         steps=steps,
     )
 
@@ -358,25 +302,11 @@ def run_paired_comparison(
     instruction_text: str | None = None,
 ) -> tuple[EpisodeRun, EpisodeRun]:
     """Run the same scenario seed twice: once with correct instruction, once with empty."""
-    correct_run = run_single_episode(
-        config,
-        checkpoint,
-        model,
-        normalizer,
-        env_seed=env_seed,
-        mode="correct",
-        instruction_text=instruction_text,
+    kwargs = dict(env_seed=env_seed, instruction_text=instruction_text)
+    return (
+        run_single_episode(config, checkpoint, model, normalizer, mode="correct", **kwargs),
+        run_single_episode(config, checkpoint, model, normalizer, mode="empty", **kwargs),
     )
-    empty_run = run_single_episode(
-        config,
-        checkpoint,
-        model,
-        normalizer,
-        env_seed=env_seed,
-        mode="empty",
-        instruction_text=instruction_text,
-    )
-    return correct_run, empty_run
 
 
 def fallback_reason_counts(run: EpisodeRun) -> dict[str, int]:
@@ -396,98 +326,49 @@ def select_waypoint_steps(run: EpisodeRun) -> list[StepRecord]:
     )
     in_window = [step for step in predicted if step.in_response_window and step.step != first.step]
     if in_window:
-        second = in_window[len(in_window) // 2]
-        return [first, second]
-    if len(predicted) > 1:
-        return [first, predicted[-1]]
-    return [first]
+        return [first, in_window[len(in_window) // 2]]
+    return [first, predicted[-1]] if len(predicted) > 1 else [first]
 
 
 def format_outcome_summary(correct_run: EpisodeRun, empty_run: EpisodeRun) -> str:
     """Format a side-by-side outcome summary table for the paired scenario."""
 
-    def _bool_label(value: Any, *, yes: str = "YES", no: str = "NO") -> str:
-        if value is None:
-            return "N/A"
-        return yes if bool(value) else no
+    def _bool_label(value: Any) -> str:
+        return "N/A" if value is None else ("YES" if bool(value) else "NO")
 
     def _reasons_str(run: EpisodeRun) -> str:
         counts = fallback_reason_counts(run)
         return ", ".join(f"{k}={v}" for k, v in counts.items()) if counts else "none"
 
-    rows = [
-        ("Scenario seed", str(correct_run.env_seed), str(empty_run.env_seed)),
-        ("Requested phrase", repr(correct_run.requested_text), repr(empty_run.requested_text)),
-        (
-            "Requested class",
-            str(correct_run.requested_instruction),
-            str(empty_run.requested_instruction),
-        ),
-        (
-            "Validator decision",
-            f"{correct_run.validator_accepted} ({correct_run.validator_reason})",
-            f"{empty_run.validator_accepted} ({empty_run.validator_reason})",
-        ),
-        (
-            "Model input (canonical)",
-            repr(correct_run.canonical_decoded),
-            repr(empty_run.canonical_decoded),
-        ),
-        (
-            "Maneuver completed",
-            _bool_label(correct_run.metrics.get("followed")),
-            _bool_label(empty_run.metrics.get("followed")),
-        ),
-        (
-            "Collision (crashed)",
-            _bool_label(correct_run.metrics.get("crashed")),
-            _bool_label(empty_run.metrics.get("crashed")),
-        ),
-        (
-            "Steps survived",
-            f"{correct_run.metrics['steps_survived']}/{correct_run.horizon}",
-            f"{empty_run.metrics['steps_survived']}/{empty_run.horizon}",
-        ),
-        (
-            "Lane changes",
-            str(correct_run.metrics["lane_changes"]),
-            str(empty_run.metrics["lane_changes"]),
-        ),
-        (
-            "Off-road steps",
-            str(correct_run.metrics["off_road_steps"]),
-            str(empty_run.metrics["off_road_steps"]),
-        ),
-        (
-            "Distance (m)",
-            f"{correct_run.metrics['distance_m']:.2f}",
-            f"{empty_run.metrics['distance_m']:.2f}",
-        ),
-        (
-            "Final speed (m/s)",
-            f"{correct_run.metrics['final_speed_mps']:.2f}",
-            f"{empty_run.metrics['final_speed_mps']:.2f}",
-        ),
-        (
-            "Final lane",
-            str(correct_run.metrics["final_lane"]),
-            str(empty_run.metrics["final_lane"]),
-        ),
+    specs: list[tuple[str, Any]] = [
+        ("Scenario seed", lambda r: str(r.env_seed)),
+        ("Requested phrase", lambda r: repr(r.requested_text)),
+        ("Requested class", lambda r: str(r.requested_instruction)),
+        ("Validator decision", lambda r: f"{r.validator_accepted} ({r.validator_reason})"),
+        ("Model input (canonical)", lambda r: repr(r.canonical_decoded)),
+        ("Maneuver completed", lambda r: _bool_label(r.metrics.get("followed"))),
+        ("Collision (crashed)", lambda r: _bool_label(r.metrics.get("crashed"))),
+        ("Steps survived", lambda r: f"{r.metrics['steps_survived']}/{r.horizon}"),
+        ("Lane changes", lambda r: str(r.metrics["lane_changes"])),
+        ("Off-road steps", lambda r: str(r.metrics["off_road_steps"])),
+        ("Distance (m)", lambda r: f"{r.metrics['distance_m']:.2f}"),
+        ("Final speed (m/s)", lambda r: f"{r.metrics['final_speed_mps']:.2f}"),
+        ("Final lane", lambda r: str(r.metrics["final_lane"])),
         (
             "Safety fallbacks / checks",
-            f"{correct_run.metrics['fallback_count']}/{correct_run.metrics['safety_checks']}",
-            f"{empty_run.metrics['fallback_count']}/{empty_run.metrics['safety_checks']}",
+            lambda r: f"{r.metrics['fallback_count']}/{r.metrics['safety_checks']}",
         ),
-        ("Fallback reasons", _reasons_str(correct_run), _reasons_str(empty_run)),
+        ("Fallback reasons", _reasons_str),
     ]
+    rows = [(name, fn(correct_run), fn(empty_run)) for name, fn in specs]
     col1 = max(len("Metric"), *(len(r[0]) for r in rows))
     col2 = max(len("Correct instruction"), *(len(r[1]) for r in rows))
     col3 = max(len("Empty instruction"), *(len(r[2]) for r in rows))
     header = f"{'Metric':<{col1}} | {'Correct instruction':<{col2}} | {'Empty instruction':<{col3}}"
     divider = f"{'-' * col1}-+-{'-' * col2}-+-{'-' * col3}"
-    lines = [header, divider]
-    lines.extend(f"{a:<{col1}} | {b:<{col2}} | {c:<{col3}}" for a, b, c in rows)
-    return "\n".join(lines)
+    return "\n".join(
+        [header, divider, *(f"{a:<{col1}} | {b:<{col2}} | {c:<{col3}}" for a, b, c in rows)]
+    )
 
 
 def format_step_safety_table(correct_run: EpisodeRun, empty_run: EpisodeRun) -> str:
@@ -500,7 +381,7 @@ def format_step_safety_table(correct_run: EpisodeRun, empty_run: EpisodeRun) -> 
         "+--------------------------------------",
     ]
 
-    def _fmt_step(step: StepRecord | None) -> str:
+    def _fmt(step: StepRecord | None) -> str:
         if step is None:
             return "(ended)"
         wp_y10 = f"{step.waypoints[-1, 1]:+.2f}m" if step.waypoints is not None else "n/a"
@@ -515,9 +396,7 @@ def format_step_safety_table(correct_run: EpisodeRun, empty_run: EpisodeRun) -> 
         e_step = empty_run.steps[idx] if idx < len(empty_run.steps) else None
         ref = c_step or e_step
         assert ref is not None
-        lines.append(
-            f"{ref.step:4d} | {ref.time_s:5.1f} | {_fmt_step(c_step):<39} | {_fmt_step(e_step)}"
-        )
+        lines.append(f"{ref.step:4d} | {ref.time_s:5.1f} | {_fmt(c_step):<39} | {_fmt(e_step)}")
     return "\n".join(lines)
 
 
@@ -529,277 +408,117 @@ def show_parser_canonicalization(checkpoint: Mapping[str, Any]) -> str:
     ego = EgoState(lane_index=1, speed_mps=22.0)
     scene = Scene(lane_count=4, speed_limit_mps=30.0)
 
-    samples: list[str] = []
-    for label in (Instruction.LANE_LEFT, Instruction.SLOW_DOWN):
-        held_out = annotation["paraphrases"]["held_out"][label.value]
-        samples.extend(held_out[:2])
-    samples.extend(["", "Teleport now"])
-
+    samples = [
+        *(
+            phrase
+            for label in (Instruction.LANE_LEFT, Instruction.SLOW_DOWN)
+            for phrase in annotation["paraphrases"]["held_out"][label.value][:2]
+        ),
+        "",
+        "Teleport now",
+    ]
     lines = [f"Tokenizer version: {checkpoint['tokenizer']['version']}"]
     for text in samples:
         decision = validator.assess(text, ego, scene)
         ids, _ = tokenizer.encode(text)
-        decoded = tokenizer.decode(ids)
         lines.append(
             f"  {text!r:30} -> accepted={decision.accepted!s:5} "
-            f"reason={decision.reason.value:<12} canonical={decoded!r}"
+            f"reason={decision.reason.value:<12} canonical={tokenizer.decode(ids)!r}"
         )
     return "\n".join(lines)
 
 
-def _draw_vehicle(
-    ax: Axes,
-    box: VehicleBox,
-    *,
-    facecolor: str,
-    edgecolor: str,
-    linestyle: str = "-",
-    alpha: float = 1.0,
-    zorder: float = 4.0,
-) -> None:
-    rect = patches.Rectangle(
-        (box.x - box.length / 2.0, box.y - box.width / 2.0),
-        box.length,
-        box.width,
-        facecolor=facecolor,
-        edgecolor=edgecolor,
-        linewidth=1.2,
-        linestyle=linestyle,
-        alpha=alpha,
-        zorder=zorder,
-    )
-    rot = transforms.Affine2D().rotate_around(box.x, box.y, box.heading) + ax.transData
-    rect.set_transform(rot)
-    ax.add_patch(rect)
-    nx = box.x + 0.34 * box.length * np.cos(box.heading)
-    ny = box.y + 0.34 * box.length * np.sin(box.heading)
-    ax.plot(
-        [box.x, nx], [box.y, ny], color=edgecolor, linewidth=1.2, alpha=alpha, zorder=zorder + 1
+def _fallback_vehicle_box(ego: EgoSnapshot) -> VehicleBox:
+    return VehicleBox(
+        x=ego.position_x,
+        y=ego.position_y,
+        heading=ego.heading_rad,
+        speed=ego.speed,
+        length=5.0,
+        width=2.0,
+        crashed=ego.crashed,
     )
 
 
-def _draw_replay_panel(
-    ax: Axes,
+def _step_to_snapshot(
     run: EpisodeRun,
     step_rec: StepRecord,
     *,
     title_prefix: str,
     ended_earlier: bool,
-) -> None:
-    ax.set_facecolor("#f8fafc")
+) -> FrameSnapshot:
     scene = step_rec.scene
-    ego_x = scene.ego.x if scene is not None else step_rec.pre_ego.position_x
-    ego_y = scene.ego.y if scene is not None else step_rec.pre_ego.position_y
-    ego_hdg = scene.ego.heading if scene is not None else step_rec.pre_ego.heading_rad
+    ego_box = scene.ego if scene is not None else _fallback_vehicle_box(step_rec.pre_ego)
+    post_ego_box = scene.post_ego if scene is not None else _fallback_vehicle_box(step_rec.post_ego)
     lane_centers = scene.lane_centers_y if scene is not None else (0.0, 4.0, 8.0, 12.0)
     lane_width = scene.lane_width_m if scene is not None else 4.0
-
-    x_min = ego_x - WINDOW_BEHIND_M
-    x_max = ego_x + WINDOW_AHEAD_M
-    road_mid_y = 0.5 * (lane_centers[0] + lane_centers[-1]) if lane_centers else 6.0
-    half_h = WINDOW_HEIGHT_M / 2.0
-    y_center = float(np.clip(road_mid_y, ego_y - (half_h - 3.0), ego_y + (half_h - 3.0)))
-    y_min, y_max = y_center - half_h, y_center + half_h
-
-    if lane_centers:
-        top_edge = lane_centers[0] - lane_width / 2.0
-        bot_edge = lane_centers[-1] + lane_width / 2.0
-        ax.add_patch(
-            patches.Rectangle(
-                (x_min, top_edge),
-                WINDOW_BEHIND_M + WINDOW_AHEAD_M,
-                bot_edge - top_edge,
-                facecolor="#e2e8f0",
-                edgecolor="none",
-                zorder=1,
-            )
-        )
-        ax.plot([x_min, x_max], [top_edge, top_edge], color="#334155", linewidth=1.6, zorder=2)
-        ax.plot([x_min, x_max], [bot_edge, bot_edge], color="#334155", linewidth=1.6, zorder=2)
-        dash_period, dash_len = 10.0, 4.5
-        k_start, k_stop = int(np.floor(x_min / dash_period)), int(np.ceil(x_max / dash_period))
-        for lane_idx, cy in enumerate(lane_centers):
-            ax.text(
-                x_min + 1.0,
-                cy,
-                f"L{lane_idx}",
-                fontsize=7.5,
-                color="#64748b",
-                va="center",
-                ha="left",
-                zorder=2,
-            )
-            if lane_idx < len(lane_centers) - 1:
-                div_y = cy + lane_width / 2.0
-                for k in range(k_start, k_stop):
-                    x0 = max(x_min, k * dash_period)
-                    x1 = min(x_max, k * dash_period + dash_len)
-                    if x1 > x0:
-                        ax.plot([x0, x1], [div_y, div_y], color="#64748b", linewidth=1.1, zorder=2)
-
-    if scene is not None:
-        for nbr in scene.neighbors:
-            fill, edge = ("#fca5a5", "#b91c1c") if nbr.crashed else ("#94a3b8", "#334155")
-            _draw_vehicle(ax, nbr, facecolor=fill, edgecolor=edge, zorder=4)
-
-    ego_box = (
-        scene.ego
-        if scene is not None
-        else VehicleBox(
-            x=ego_x,
-            y=ego_y,
-            heading=ego_hdg,
-            speed=step_rec.pre_ego.speed,
-            length=5.0,
-            width=2.0,
-            crashed=step_rec.post_ego.crashed,
-        )
+    neighbors = scene.neighbors if scene is not None else ()
+    pred_world = (
+        ego_to_world(step_rec.waypoints, np.array([ego_box.x, ego_box.y]), ego_box.heading)
+        if step_rec.waypoints is not None
+        else None
     )
-    if step_rec.post_ego.crashed:
-        ego_fill, ego_edge = "#ef4444", "#7f1d1d"
-    elif step_rec.safety_fallback:
-        ego_fill, ego_edge = "#f59e0b", "#78350f"
-    elif step_rec.safety_reason == "WARMUP":
-        ego_fill, ego_edge = "#64748b", "#1e293b"
-    else:
-        ego_fill, ego_edge = "#2563eb", "#1e3a8a"
-    _draw_vehicle(ax, ego_box, facecolor=ego_fill, edgecolor=ego_edge, zorder=5)
 
-    if step_rec.waypoints is not None:
-        pred_world = ego_to_world(step_rec.waypoints, np.array([ego_x, ego_y]), ego_hdg)
-        curve = np.vstack([np.array([[ego_x, ego_y]], dtype=np.float64), pred_world])
-        if step_rec.safety_fallback:
-            ax.plot(
-                curve[:, 0],
-                curve[:, 1],
-                ":x",
-                color="#be123c",
-                markersize=4.5,
-                linewidth=1.7,
-                zorder=7,
-                label="Predicted waypoints (rejected)",
-            )
-        else:
-            ax.plot(
-                curve[:, 0],
-                curve[:, 1],
-                "-o",
-                color="#ea580c",
-                markersize=3.5,
-                linewidth=1.7,
-                zorder=7,
-                label="Predicted waypoints (accepted)",
-            )
-
-    ax.set_xlim(x_min, x_max)
-    ax.set_ylim(y_max, y_min)
-    ax.set_xlabel("World x [m]", fontsize=8)
-    ax.set_ylabel("y [m]", fontsize=8)
-    ax.tick_params(labelsize=7.5)
-    if step_rec.waypoints is not None:
-        ax.legend(loc="lower right", fontsize=7.2, framealpha=0.9)
-
-    if step_rec.safety_reason == "WARMUP":
-        badge_text, badge_bg, badge_fg = "WARMUP", "#e2e8f0", "#334155"
-    elif not step_rec.safety_fallback:
-        badge_text, badge_bg, badge_fg = f"SAFETY: {step_rec.safety_reason}", "#dcfce7", "#166534"
-    else:
-        badge_text, badge_bg, badge_fg = (
-            f"FALLBACK: {step_rec.safety_reason}",
-            "#fee2e2",
-            "#991b1b",
-        )
-
-    status_tags: list[str] = []
+    extra_notes: list[str] = []
     if ended_earlier:
-        status_tags.append(f"ENDED @ step {step_rec.step}")
-    if step_rec.post_ego.crashed:
-        status_tags.append("CRASHED")
-    elif step_rec.off_road:
-        status_tags.append("OFF-ROAD")
+        extra_notes.append(f"ENDED @ step {step_rec.step}")
     if step_rec.step == run.steps[-1].step:
         followed = run.metrics.get("followed")
         if followed is True:
-            status_tags.append("FOLLOWED")
+            extra_notes.append("FOLLOWED")
         elif followed is False:
-            status_tags.append("NOT FOLLOWED")
+            extra_notes.append("NOT FOLLOWED")
 
     input_desc = step_rec.decoded_input if step_rec.decoded_input is not None else "(warmup)"
-    title_line1 = (
-        f"{title_prefix} | step {step_rec.step:2d}/{run.horizon} (t={step_rec.time_s:3.1f}s) "
-        f"| input={input_desc!r}"
-    )
-    title_line2 = (
-        f"v={step_rec.pre_ego.speed:.1f}->{step_rec.post_ego.speed:.1f} m/s | "
-        f"lane L{step_rec.pre_ego.lane}->L{step_rec.post_ego.lane} | "
-        f"cmd=(a={step_rec.command_accel:+.2f}, d={step_rec.command_steer:+.3f})"
-    )
-    if status_tags:
-        title_line2 = f"{title_line2} | {' · '.join(status_tags)}"
-    ax.set_title(f"{title_line1}\n{title_line2}", fontsize=8.0, loc="left", family="monospace")
-    ax.text(
-        0.99,
-        0.95,
-        badge_text,
-        transform=ax.transAxes,
-        ha="right",
-        va="top",
-        fontsize=7.6,
-        fontweight="bold",
-        family="monospace",
-        color=badge_fg,
-        bbox={
-            "boxstyle": "round,pad=0.25",
-            "facecolor": badge_bg,
-            "edgecolor": badge_fg,
-            "lw": 0.8,
-        },
-        zorder=9,
+    return FrameSnapshot(
+        step=step_rec.step,
+        horizon=run.horizon,
+        time_s=step_rec.time_s,
+        policy_label=f"{title_prefix} | {input_desc!r}",
+        density="normal",
+        env_seed=run.env_seed,
+        lane_centers_y=lane_centers,
+        lane_width_m=lane_width,
+        ego=ego_box,
+        post_ego=post_ego_box,
+        post_off_road=step_rec.off_road,
+        neighbors=neighbors,
+        pred_waypoints_world=pred_world,
+        expert_waypoints_world=None,
+        safety_accepted=(None if step_rec.waypoints is None else not step_rec.safety_fallback),
+        safety_reason=step_rec.safety_reason,
+        cmd_accel=step_rec.command_accel,
+        cmd_steer=step_rec.command_steer,
+        extra_notes=tuple(extra_notes),
     )
 
 
 def render_side_by_side_frame(
     correct_run: EpisodeRun, empty_run: EpisodeRun, frame_index: int
 ) -> np.ndarray:
-    """Render one synchronized side-by-side RGB uint8 frame for correct vs. empty."""
+    """Render one synchronized side-by-side RGB uint8 frame via hwil.replay_plot."""
     if not correct_run.steps or not empty_run.steps:
         raise ValueError("Both runs must contain at least one step to render replay frames.")
-    c_idx = min(frame_index, len(correct_run.steps) - 1)
-    e_idx = min(frame_index, len(empty_run.steps) - 1)
-    c_step = correct_run.steps[c_idx]
-    e_step = empty_run.steps[e_idx]
-
-    fig = Figure(figsize=(12.0, 3.8), dpi=96, facecolor="#ffffff")
-    canvas = FigureCanvasAgg(fig)
-    axes = fig.subplots(1, 2)
-    fig.subplots_adjust(left=0.045, right=0.985, top=0.80, bottom=0.14, wspace=0.16)
-
-    req_label = correct_run.requested_instruction or "N/A"
-    fig.suptitle(
-        f"Phase 10 (EXP-24) paired replay — seed {correct_run.env_seed} | "
-        f"requested: {correct_run.requested_text!r} ({req_label})",
-        fontsize=9.6,
-        fontweight="bold",
-        y=0.97,
+    c_step = correct_run.steps[min(frame_index, len(correct_run.steps) - 1)]
+    e_step = empty_run.steps[min(frame_index, len(empty_run.steps) - 1)]
+    left = render_snapshot_rgb(
+        _step_to_snapshot(
+            correct_run,
+            c_step,
+            title_prefix="Correct",
+            ended_earlier=frame_index >= len(correct_run.steps),
+        )
     )
-    _draw_replay_panel(
-        axes[0],
-        correct_run,
-        c_step,
-        title_prefix="Correct instruction",
-        ended_earlier=frame_index >= len(correct_run.steps),
+    right = render_snapshot_rgb(
+        _step_to_snapshot(
+            empty_run,
+            e_step,
+            title_prefix="Empty",
+            ended_earlier=frame_index >= len(empty_run.steps),
+        )
     )
-    _draw_replay_panel(
-        axes[1],
-        empty_run,
-        e_step,
-        title_prefix="Empty instruction",
-        ended_earlier=frame_index >= len(empty_run.steps),
-    )
-
-    canvas.draw()
-    rgba = np.asarray(canvas.buffer_rgba())
-    return rgba[:, :, :3].copy()
+    divider = np.full((left.shape[0], 4, 3), 203, dtype=np.uint8)
+    return np.concatenate([left, divider, right], axis=1)
 
 
 def render_side_by_side_gif(
@@ -835,29 +554,24 @@ def save_diagnostics_figure(
         fontweight="bold",
     )
 
-    runs = (
-        ("Correct instruction", correct_run),
-        ("Empty instruction", empty_run),
-    )
-
-    # Row 1: Ego-frame predicted waypoints (mirroring notebooks/demo_colab.py:show_replay).
-    for col, (label, run) in enumerate(runs):
-        ax = axes[0, col]
-        ax.scatter(0.0, 0.0, marker="+", s=70, color="black", zorder=5, label="Ego at t")
+    for col, (label, run) in enumerate(
+        (("Correct instruction", correct_run), ("Empty instruction", empty_run))
+    ):
+        # Row 1: Ego-frame predicted waypoints.
+        ax_wp = axes[0, col]
+        ax_wp.scatter(0.0, 0.0, marker="+", s=70, color="black", zorder=5, label="Ego at t")
         chosen = select_waypoint_steps(run)
-        styles = (("#2563eb", "-o"), ("#ea580c", "--x"))
         if chosen:
-            for (color, fmt), step_rec in zip(styles, chosen):
+            for (color, fmt), step_rec in zip((("#2563eb", "-o"), ("#ea580c", "--x")), chosen):
                 assert step_rec.waypoints is not None
-                xy = step_rec.waypoints
                 status = (
                     f"FALLBACK:{step_rec.safety_reason}"
                     if step_rec.safety_fallback
                     else step_rec.safety_reason
                 )
-                ax.plot(
-                    xy[:, 0],
-                    xy[:, 1],
+                ax_wp.plot(
+                    step_rec.waypoints[:, 0],
+                    step_rec.waypoints[:, 1],
                     fmt,
                     color=color,
                     linewidth=1.8,
@@ -865,34 +579,33 @@ def save_diagnostics_figure(
                     label=f"step {step_rec.step} ({status})",
                 )
         else:
-            ax.text(
+            ax_wp.text(
                 0.5,
                 0.5,
                 "No model predictions\n(ended during warmup)",
-                transform=ax.transAxes,
+                transform=ax_wp.transAxes,
                 ha="center",
                 va="center",
                 fontsize=9,
                 color="#64748b",
             )
-        ax.invert_yaxis()  # Match HighwayEnv screen convention: +y (right) downward.
-        ax.set(
+        ax_wp.invert_yaxis()
+        ax_wp.set(
             xlabel="Forward x (m, ego frame)",
             ylabel="Rightward y (m)",
             title=f"{label}: predicted waypoints (ego frame)",
         )
-        ax.grid(alpha=0.25)
-        ax.legend(loc="best", fontsize=8)
+        ax_wp.grid(alpha=0.25)
+        ax_wp.legend(loc="best", fontsize=8)
 
-    # Row 2: Per-step SafetyLayer reason timeline.
-    for col, (label, run) in enumerate(runs):
-        ax = axes[1, col]
+        # Row 2: Per-step SafetyLayer reason timeline.
+        ax_safe = axes[1, col]
         steps_x = [s.step for s in run.steps]
         colors = [_SAFETY_COLORS.get(s.safety_reason, "#dc2626") for s in run.steps]
-        ax.bar(steps_x, [1.0] * len(steps_x), width=0.82, color=colors, edgecolor="none")
+        ax_safe.bar(steps_x, [1.0] * len(steps_x), width=0.82, color=colors, edgecolor="none")
         for s in run.steps:
             if s.safety_fallback:
-                ax.text(
+                ax_safe.text(
                     s.step,
                     0.5,
                     "F",
@@ -902,59 +615,89 @@ def save_diagnostics_figure(
                     fontsize=7,
                     fontweight="bold",
                 )
-        seen_reasons = list(dict.fromkeys(s.safety_reason for s in run.steps))
         legend_handles = [
             patches.Patch(color=_SAFETY_COLORS.get(reason, "#dc2626"), label=reason)
-            for reason in seen_reasons
+            for reason in dict.fromkeys(s.safety_reason for s in run.steps)
         ]
-        fb = run.metrics["fallback_count"]
-        checks = run.metrics["safety_checks"]
-        ax.set(
+        ax_safe.set(
             xlim=(0.4, run.horizon + 0.6),
             ylim=(0.0, 1.35),
             yticks=[],
             xlabel="Simulation step (5 Hz)",
-            title=f"{label}: per-step SafetyLayer reason ({fb}/{checks} fallbacks)",
+            title=(
+                f"{label}: per-step SafetyLayer reason "
+                f"({run.metrics['fallback_count']}/{run.metrics['safety_checks']} fallbacks)"
+            ),
         )
-        ax.legend(handles=legend_handles, loc="upper right", fontsize=7.5, ncol=3, framealpha=0.9)
+        ax_safe.legend(
+            handles=legend_handles, loc="upper right", fontsize=7.5, ncol=3, framealpha=0.9
+        )
 
-    # Row 3: Ego lateral position (world y / lane) and speed trajectory + outcome summary.
-    for col, (label, run) in enumerate(runs):
-        ax = axes[2, col]
+        # Row 3: Ego lateral position (world y / lane) and speed trajectory.
+        ax_traj = axes[2, col]
         ts = [s.time_s for s in run.steps]
-        ys = [s.post_ego.position_y for s in run.steps]
-        vs = [s.post_ego.speed for s in run.steps]
-        ax.plot(ts, ys, "-o", color="#2563eb", markersize=3.2, linewidth=1.8, label="Ego y (m)")
-        for lane_idx in range(4):
-            ax.axhline(lane_idx * 4.0, color="#cbd5e1", linestyle=":", linewidth=0.8, zorder=1)
-        ax.set_ylim(13.5, -1.5)  # Lane 0 at top, Lane 3 at bottom.
-        ax.set(
-            xlabel="Simulation time (s)",
-            ylabel="Road y (m, lane centers 0/4/8/12)",
+        ax_traj.plot(
+            ts,
+            [s.post_ego.position_y for s in run.steps],
+            "-o",
+            color="#2563eb",
+            markersize=3.2,
+            linewidth=1.8,
+            label="Ego y (m)",
         )
-        ax.grid(alpha=0.2)
+        for lane_idx in range(4):
+            ax_traj.axhline(lane_idx * 4.0, color="#cbd5e1", linestyle=":", linewidth=0.8, zorder=1)
+        ax_traj.set_ylim(13.5, -1.5)
+        ax_traj.set(xlabel="Simulation time (s)", ylabel="Road y (m, lane centers 0/4/8/12)")
+        ax_traj.grid(alpha=0.2)
 
-        ax_speed = ax.twinx()
-        ax_speed.plot(ts, vs, "--", color="#0f766e", linewidth=1.6, alpha=0.85, label="Speed (m/s)")
+        ax_speed = ax_traj.twinx()
+        ax_speed.plot(
+            ts,
+            [s.post_ego.speed for s in run.steps],
+            "--",
+            color="#0f766e",
+            linewidth=1.6,
+            alpha=0.85,
+            label="Speed (m/s)",
+        )
         ax_speed.set_ylabel("Speed (m/s)", color="#0f766e")
         ax_speed.tick_params(axis="y", labelcolor="#0f766e")
-
         if run.issue_step is not None:
-            ax.axvline(run.issue_step * run.dt, color="#475569", linestyle=":", linewidth=1.1)
+            ax_traj.axvline(run.issue_step * run.dt, color="#475569", linestyle=":", linewidth=1.1)
 
-        followed = run.metrics.get("followed")
-        crashed = bool(run.metrics.get("crashed"))
         outcome_str = (
-            f"followed={followed} | crashed={crashed} | lane_changes={run.metrics['lane_changes']}"
+            f"followed={run.metrics.get('followed')} | "
+            f"crashed={bool(run.metrics.get('crashed'))} | "
+            f"lane_changes={run.metrics['lane_changes']}"
         )
-        ax.set_title(f"{label}: trajectory & outcome ({outcome_str})", fontsize=9.0)
-
-        h1, l1 = ax.get_legend_handles_labels()
+        ax_traj.set_title(f"{label}: trajectory & outcome ({outcome_str})", fontsize=9.0)
+        h1, l1 = ax_traj.get_legend_handles_labels()
         h2, l2 = ax_speed.get_legend_handles_labels()
-        ax.legend(h1 + h2, l1 + l2, loc="lower left", fontsize=7.5, framealpha=0.9)
+        ax_traj.legend(h1 + h2, l1 + l2, loc="lower left", fontsize=7.5, framealpha=0.9)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.print_figure(out_path, dpi=130)
+
+
+def _resolve_repo_git(repo_dir: Path = _REPO) -> dict[str, Any]:
+    try:
+        return git_provenance(repo_dir)
+    except (OSError, subprocess.SubprocessError):
+        return {"commit": None, "dirty": None}
+
+
+def _run_summary_dict(run: EpisodeRun) -> dict[str, Any]:
+    return {
+        "requested_text": run.requested_text,
+        "requested_instruction": run.requested_instruction,
+        "canonical_decoded": run.canonical_decoded,
+        "followed": run.metrics.get("followed"),
+        "crashed": bool(run.metrics.get("crashed")),
+        "fallback_count": int(run.metrics["fallback_count"]),
+        "safety_checks": int(run.metrics["safety_checks"]),
+        "fallback_reasons": fallback_reason_counts(run),
+    }
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -967,8 +710,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--backup-root",
-        type=Path,
-        default=DEFAULT_DRIVE_BACKUP_ROOT,
+        type=str,
+        default=str(DEFAULT_DRIVE_BACKUP_ROOT),
         help=(
             "Mounted Google Drive backup root (default: /content/drive/MyDrive/hwil-phase10-backup)"
         ),
@@ -1005,12 +748,18 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     torch.set_num_threads(1)
 
+    config = load_inherited_config(args.eval_config)
+    config.update(load_eval_config(args.eval_config.parent / config["eval_config"]))
+
     ckpt_path = resolve_checkpoint_path(args.checkpoint, backup_root=args.backup_root)
     model, checkpoint = load_checkpoint(ckpt_path)
-    meta = validate_phase10_checkpoint(checkpoint)
+    meta = validate_phase10_checkpoint(checkpoint, eval_config=config)
     normalizer = Normalizer.from_dict(checkpoint["normalization_stats"])
+    repo_git = _resolve_repo_git(_REPO)
 
-    print(f"Checkpoint: {ckpt_path}")
+    size_mib = ckpt_path.stat().st_size / (1024 * 1024)
+    print(f"Repo commit: {repo_git['commit']} (dirty={repo_git['dirty']})")
+    print(f"Checkpoint: {ckpt_path} ({size_mib:.2f} MiB)")
     print(f"Checkpoint SHA-256: {compute_file_sha256(ckpt_path)}")
     print(f"Checkpoint metadata: {json.dumps(meta, indent=2)}")
     if not meta["is_canonical_tokenizer"]:
@@ -1020,9 +769,6 @@ def main(argv: Sequence[str] | None = None) -> None:
         )
     print("\nRule-based parser & InstructionValidator demo:")
     print(show_parser_canonicalization(checkpoint))
-
-    config = load_inherited_config(args.eval_config)
-    config.update(load_eval_config(args.eval_config.parent / config["eval_config"]))
 
     correct_run, empty_run = run_paired_comparison(
         config,
@@ -1047,31 +793,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     save_diagnostics_figure(correct_run, empty_run, diag_path)
 
     payload = {
+        "repo_commit": repo_git["commit"],
+        "repo_dirty": repo_git["dirty"],
         "checkpoint": str(ckpt_path),
         "checkpoint_metadata": meta,
         "env_seed": args.seed,
         "instruction_override": args.instruction,
         "gif_frames": n_frames,
-        "correct": {
-            "requested_text": correct_run.requested_text,
-            "requested_instruction": correct_run.requested_instruction,
-            "canonical_decoded": correct_run.canonical_decoded,
-            "followed": correct_run.metrics.get("followed"),
-            "crashed": bool(correct_run.metrics.get("crashed")),
-            "fallback_count": int(correct_run.metrics["fallback_count"]),
-            "safety_checks": int(correct_run.metrics["safety_checks"]),
-            "fallback_reasons": fallback_reason_counts(correct_run),
-        },
-        "empty": {
-            "requested_text": empty_run.requested_text,
-            "requested_instruction": empty_run.requested_instruction,
-            "canonical_decoded": empty_run.canonical_decoded,
-            "followed": empty_run.metrics.get("followed"),
-            "crashed": bool(empty_run.metrics.get("crashed")),
-            "fallback_count": int(empty_run.metrics["fallback_count"]),
-            "safety_checks": int(empty_run.metrics["safety_checks"]),
-            "fallback_reasons": fallback_reason_counts(empty_run),
-        },
+        "correct": _run_summary_dict(correct_run),
+        "empty": _run_summary_dict(empty_run),
     }
     summary_path.write_text(json.dumps(payload, indent=2, default=str) + "\n", encoding="utf-8")
     print(f"\nSaved replay GIF ({n_frames} frames): {gif_path}")
