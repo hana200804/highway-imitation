@@ -4,6 +4,28 @@ import torch
 from torch import Tensor, nn
 
 
+def _pool_weights(size: int, bins: int, values: Tensor) -> Tensor:
+    positions = torch.arange(size, device=values.device)
+    edges = torch.arange(bins, device=values.device)
+    left = edges * size // bins
+    right = ((edges + 1) * size + bins - 1) // bins
+    assigned = (positions >= left[:, None]) & (positions < right[:, None])
+    return assigned.to(values.dtype) / (right - left)[:, None]
+
+
+class _AdaptiveAvgPool2d(nn.AdaptiveAvgPool2d):
+    """Use the same pooling bins with a deterministic CUDA backward pass."""
+
+    def forward(self, values: Tensor) -> Tensor:
+        if values.device.type != "cuda":
+            return super().forward(values)
+        height, width = values.shape[-2:]
+        rows, columns = self.output_size
+        row_weights = _pool_weights(height, rows, values)
+        column_weights = _pool_weights(width, columns, values)
+        return (row_weights @ values) @ column_weights.T
+
+
 class PixelHistoryEncoder(nn.Module):
     """Map a (B, K, W, H) uint8 history to a (B, d_model) waypoint-head embedding."""
 
@@ -15,7 +37,7 @@ class PixelHistoryEncoder(nn.Module):
             nn.ReLU(),
             nn.Conv2d(16, 32, kernel_size=3, stride=2, padding=1),
             nn.ReLU(),
-            nn.AdaptiveAvgPool2d((4, 8)),
+            _AdaptiveAvgPool2d((4, 8)),
             nn.Flatten(),
         )
         self.projection = nn.Linear(32 * 4 * 8, d_model)

@@ -14,7 +14,7 @@ from hwil.eval import LearnedDriver, evaluate_episode, load_eval_config
 from hwil.language import Instruction, WordTokenizer
 from hwil.language_dataset import LanguageWindowDataset
 from hwil.models import PixelPolicy, build_model
-from hwil.models_pixels import PixelHistoryEncoder
+from hwil.models_pixels import PixelHistoryEncoder, _pool_weights
 from hwil.pixels import build_pixel_history, load_pixel_config
 from hwil.train import load_training_config
 
@@ -234,6 +234,16 @@ def test_frozen_vision_history_and_text_head_can_be_combined():
         }
     )
     assert prediction.shape == (1, 10, 2)
+
+
+def test_deterministic_pool_weights_match_adaptive_average_pooling():
+    pixels = torch.arange(3 * 7 * 20, dtype=torch.float32).reshape(3, 7, 20)
+    rows = _pool_weights(7, 4, pixels)
+    columns = _pool_weights(20, 8, pixels)
+    torch.testing.assert_close(
+        (rows @ pixels) @ columns.T,
+        torch.nn.functional.adaptive_avg_pool2d(pixels, (4, 8)),
+    )
 
 
 @torch.inference_mode()
