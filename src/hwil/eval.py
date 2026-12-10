@@ -283,7 +283,52 @@ class StepTrace:
     recorded: Step
 
 
+@dataclass(frozen=True)
+class EgoSnapshot:
+    """Lightweight ego state snapshot safe for pixel environments with pygame viewers."""
+
+    speed: float
+    lane: int
+    lane_offset_m: float
+    heading_rad: float
+    position_x: float
+    position_y: float
+    on_road: bool
+    crashed: bool
+
+
+@dataclass(frozen=True)
+class StepTelemetry:
+    """Lightweight per-step diagnostic record without deep-copying the simulator."""
+
+    step: int
+    pre_ego: EgoSnapshot
+    post_ego: EgoSnapshot
+    waypoints: np.ndarray | None
+    safety_reason: str | None
+    command: ControlCommand
+    recorded: Step
+    terminated: bool
+    truncated: bool
+
+
 type StepCallback = Callable[[StepTrace], None]
+type StepObserver = Callable[[StepTelemetry], None]
+
+
+def _ego_snapshot(env: AbstractEnv) -> EgoSnapshot:
+    ego = env.vehicle
+    _, lateral = ego.lane.local_coordinates(ego.position)
+    return EgoSnapshot(
+        speed=float(ego.speed),
+        lane=int(ego.lane_index[2]),
+        lane_offset_m=float(lateral),
+        heading_rad=float(ego.heading),
+        position_x=float(ego.position[0]),
+        position_y=float(ego.position[1]),
+        on_road=bool(ego.on_road),
+        crashed=bool(ego.crashed),
+    )
 
 
 def evaluate_episode(
@@ -295,9 +340,10 @@ def evaluate_episode(
     prepare_env: Callable[[AbstractEnv], None] | None = None,
     hook: RolloutHook | None = None,
     step_callback: StepCallback | None = None,
+    step_observer: StepObserver | None = None,
     trace_steps: range | None = None,
 ) -> Config:
-    """Run one seed; optionally report detached traces for the selected one-based steps."""
+    """Run one seed; optionally report detached traces or lightweight step telemetry."""
     settings = config["env"]
     if instruction_source is not None and policy is None:
         raise ValueError("An instruction source requires a learned policy")
@@ -331,15 +377,19 @@ def evaluate_episode(
 
         position, lane = ego.position.copy(), ego.lane_index
         for step in range(1, horizon + 1):
-            callback = step_callback if trace_steps is None or step in trace_steps else None
+            in_window = trace_steps is None or step in trace_steps
+            callback = step_callback if in_window else None
+            observer = step_observer if in_window else None
+            trace_step = callback is not None or observer is not None
             action = (
                 idle
                 if driver is None
-                else driver.act(env, step, observation=observation, trace=callback is not None)
+                else driver.act(env, step, observation=observation, trace=trace_step)
             )
             if hook is not None:
                 action = hook.action(env, action)
             pre_env = deepcopy(env) if callback is not None else None
+            pre_ego = _ego_snapshot(env) if observer is not None else None
             observation, _, terminated, truncated, _ = wrapped.step(action)
             if instruction_source is not None:
                 instruction_source.after_step(env)
@@ -352,25 +402,49 @@ def evaluate_episode(
                 lane_changed=ego.lane_index != lane,
             )
             steps.append(recorded)
-            if callback is not None:
-                assert pre_env is not None
+            if trace_step:
                 command = (
                     driver.last_command
                     if driver is not None
                     else ControlCommand(recorded.acceleration, recorded.steering)
                 )
                 assert command is not None
-                callback(
-                    StepTrace(
-                        step=step,
-                        pre_env=pre_env,
-                        post_env=deepcopy(env),
-                        waypoints=driver.last_waypoints if driver is not None else None,
-                        safety_reason=driver.last_reason if driver is not None else None,
-                        command=command,
-                        recorded=recorded,
+                if callback is not None:
+                    assert pre_env is not None
+                    callback(
+                        StepTrace(
+                            step=step,
+                            pre_env=pre_env,
+                            post_env=deepcopy(env),
+                            waypoints=driver.last_waypoints if driver is not None else None,
+                            safety_reason=driver.last_reason if driver is not None else None,
+                            command=command,
+                            recorded=recorded,
+                        )
                     )
-                )
+                if observer is not None:
+                    assert pre_ego is not None
+                    waypoints = (
+                        driver.last_waypoints.copy()
+                        if driver is not None and driver.last_waypoints is not None
+                        else None
+                    )
+                    observer(
+                        StepTelemetry(
+                            step=step,
+                            pre_ego=pre_ego,
+                            post_ego=_ego_snapshot(env),
+                            waypoints=waypoints,
+                            safety_reason=driver.last_reason if driver is not None else None,
+                            command=command,
+                            recorded=recorded,
+                            terminated=bool(terminated or ego.crashed),
+                            truncated=bool(
+                                truncated
+                                or (step == horizon and not terminated and not ego.crashed)
+                            ),
+                        )
+                    )
             if terminated or truncated or ego.crashed:
                 break
             position, lane = ego.position.copy(), ego.lane_index
