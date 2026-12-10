@@ -82,3 +82,14 @@ V đạt ngưỡng, dùng `configs/eval_siglip_vision.yaml` với
 Lượt GPU đầu của T dừng ở backward đầu tiên vì PyTorch thiếu kernel xác định
 cho adaptive average pooling. Lượt chạy lại dùng cùng các ô pooling, tính
 trung bình bằng nhân ma trận trên GPU, và khởi tạo lại seed 0 từ đầu.
+
+## Nguồn số liệu
+
+Các lượt dùng Python 3.13.18 và PyTorch 2.14.1+cu130 trên Colab. SHA-256 của
+split là `d2de99db3aa9e186a94684ed87f2e78bc61ddd91507db2d738f4cd8c41536443`.
+Thời gian dưới đây gồm nạp encoder, mã hóa và ghi cache cục bộ trong runtime.
+
+| Cache | Giây | SHA-256 |
+|---|---:|---|
+| Văn bản | 30.93252022599995 | `c0bb2df380cad38b315d28a2d320ccd0ce9aa93e9490de6ce62f5c273b6fb58d` |
+| Ảnh | 1531.0537632580001 | `d8f96e5a99ab66fcf855ffedf9ca0e06e580535db6f502a154d7921eaef29564` |
