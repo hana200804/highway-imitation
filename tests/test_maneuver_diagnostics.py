@@ -10,9 +10,9 @@ import pytest
 import torch
 
 from hwil.config import load_inherited_config
-from hwil.controller import PurePursuitController
+from hwil.controller import ControlCommand, PurePursuitController
 from hwil.dataset import Normalizer
-from hwil.eval import StepTelemetry, evaluate_episode, load_eval_config
+from hwil.eval import EgoSnapshot, Step, StepTelemetry, evaluate_episode, load_eval_config
 from hwil.language import Instruction, WordTokenizer
 from hwil.maneuver_diagnostics import (
     analyze_waypoints,
@@ -245,3 +245,61 @@ def test_summarize_episodes_csv(tmp_path: Path):
     assert item["safety_checks"] == 35
     assert item["first_rej_at_issue_step"] == 2
     assert item["mean_final_speed_mps"] == pytest.approx(22.0)
+
+
+def test_trace_language_episode_forwards_override_hook_and_observer(monkeypatch):
+    import hwil.maneuver_diagnostics as md
+
+    eval_cfg, checkpoint, model, normalizer = _tiny_pixel_language_fixture()
+    captured: dict[str, object] = {}
+    observed: list[StepTelemetry] = []
+    sentinel_hook = object()
+
+    def fake_evaluate_episode(cfg, seed, policy, *, instruction_source, hook, step_observer):
+        captured["seed"] = seed
+        captured["hook"] = hook
+        captured["instruction_source"] = instruction_source
+        captured["override_text"] = instruction_source.inner.source(None)
+        ego = EgoSnapshot(
+            speed=24.0,
+            lane=1,
+            lane_offset_m=0.0,
+            heading_rad=0.0,
+            position_x=50.0,
+            position_y=4.0,
+            on_road=True,
+            crashed=False,
+        )
+        telemetry = StepTelemetry(
+            step=1,
+            pre_ego=ego,
+            post_ego=ego,
+            waypoints=None,
+            safety_reason="WARMUP",
+            command=ControlCommand(0.0, 0.0),
+            recorded=Step(24.0, 0.0, 0.0, 4.8, False, False),
+            terminated=False,
+            truncated=True,
+        )
+        step_observer(telemetry)
+        return {"steps_survived": 1, "crashed": False}
+
+    monkeypatch.setattr(md, "evaluate_episode", fake_evaluate_episode)
+    diag = trace_language_episode(
+        eval_cfg,
+        checkpoint,
+        model,
+        normalizer,
+        training_seed=0,
+        env_seed=100001,
+        mode="correct",
+        instruction_text="Switch to the left lane",
+        hook=sentinel_hook,  # type: ignore[arg-type]
+        step_observer=observed.append,
+    )
+    assert captured["seed"] == 100001
+    assert captured["hook"] is sentinel_hook
+    assert captured["override_text"] == "Switch to the left lane"
+    assert len(observed) == 1
+    assert len(diag.steps) == 1
+    assert diag.episode_metrics["steps_survived"] == 1
