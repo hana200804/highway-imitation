@@ -1,0 +1,22 @@
+extends: dataset_pixels_v1.yaml
+env:
+  config:
+    duration: 6
+    offroad_terminal: true
+data:
+  version: v2-pixels-speedup
+  seed_start: 3000
+  episodes: 800
+  min_frames: 15
+  workers: 6
+  expert_speed:
+    initial_mps: [24.0, 25.0]
+    target_mps: 30.0
+speedup:
+  anchor_mps: [24.0, 26.0]
+finetune:
+  batch_size: 64
+  samples_per_epoch: 4096
+  epochs: 2
+  learning_rate: 0.0001
+  num_threads: 1
