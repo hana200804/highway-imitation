@@ -11,7 +11,7 @@ Notebook [`notebooks/demo_phase10_colab.ipynb`](../notebooks/demo_phase10_colab.
    ```text
    /content/drive/MyDrive/hwil-phase10-backup/hwil-phase10/runs/phase10-language-v2-canonical/pixels_speed_language_v2-pixels/seed0/best.pt
    ```
-3. **Không tải checkpoint từ URL ngoài:** Notebook và script `notebooks/demo_phase10.py` chỉ chấp nhận đường dẫn cục bộ hoặc đường dẫn trên Google Drive đã gắn và sẽ báo lỗi nếu nhận chuỗi URL (`http://`, `https://`, ...).
+3. **Không tải checkpoint từ URL ngoài:** Script `notebooks/demo_phase10.py` chỉ chấp nhận đường dẫn cục bộ hoặc đường dẫn trên Google Drive đã gắn cho cả `--checkpoint` lẫn `--backup-root`, và sẽ báo lỗi nếu nhận chuỗi URL (`http://`, `https://`, ...).
 4. **Không cần khôi phục bộ dữ liệu `v2-pixels`:** Thống kê chuẩn hóa (`normalization_stats`), `tokenizer` và cấu hình `InstructionValidator` đều được lưu sẵn trong tệp `best.pt`.
 
 ## Cách chạy trên Google Colab
@@ -19,23 +19,25 @@ Notebook [`notebooks/demo_phase10_colab.ipynb`](../notebooks/demo_phase10_colab.
 Mở [`notebooks/demo_phase10_colab.ipynb`](../notebooks/demo_phase10_colab.ipynb) trên Colab CPU và chạy tuần tự 4 ô mã từ trên xuống:
 
 1. **Ô 1 — Cấu hình (`config`):**
-   - Kiểm tra `PINNED_COMMIT` (commit cố định của mã nguồn).
+   - Kiểm tra `REPO_REF` (mặc định `"main"`, có thể ghi đè qua biến môi trường `HWIL_DEMO_REF` bằng tên nhánh, tag hoặc commit SHA).
    - Chỉnh `DRIVE_BACKUP_ROOT` và `CHECKPOINT_REL_PATH` nếu bạn lưu checkpoint EXP-24 ở nhánh con khác dưới `MyDrive/hwil-phase10-backup` (ví dụ đổi `seed0/best.pt` sang `seed1/best.pt` hoặc `seed2/best.pt`).
-   - Chọn `SCENARIO_SEED` (mặc định `100001`, thuộc dải đánh giá `100000–100099`, ưu tiên `LANE_LEFT`). Có thể đặt `INSTRUCTION_OVERRIDE` (mặc định `None` để giữ đúng quy tắc chọn câu lệnh khả thi từ tập giữ lại của benchmark).
-2. **Ô 2 — Gắn Google Drive và xác nhận checkpoint (`mount-drive`):**
-   - Gắn Google Drive vào `/content/drive` qua `google.colab.drive.mount`.
-   - Kiểm tra tệp `best.pt` tồn tại, từ chối mọi URL tải ngoài và in dung lượng tệp.
-3. **Ô 3 — Clone commit cố định và cài môi trường (`setup`):**
-   - Clone repo và `git checkout --detach` đúng `PINNED_COMMIT`.
-   - Cài `uv==0.13.7`, tạo môi trường Python 3.12 và cài `-r requirements.txt -e .` theo đúng quy trình trong [`docs/colab-phase10.md`](colab-phase10.md).
-   - Đặt `SDL_VIDEODRIVER=offscreen`, `MPLBACKEND=Agg` và 1 luồng CPU (`OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1`), sau đó xác nhận `pygame.display.get_driver() == "offscreen"` và PyTorch bản CPU.
+   - Chọn `SCENARIO_SEED` (mặc định `100001`, thuộc dải đánh giá `100000–100099`, ưu tiên `LANE_LEFT`). Có thể đặt `INSTRUCTION_OVERRIDE` (mặc định `None` để giữ đúng quy tắc chọn câu lệnh khả thi từ tập giữ lại của benchmark; mọi giá trị khác `None`, kể cả chuỗi rỗng `""`, đều được truyền vào `--instruction`).
+2. **Ô 2 — Gắn Google Drive và kiểm tra cấu hình đường dẫn (`mount-drive`):**
+   - Kiểm tra `CHECKPOINT_REL_PATH` không để trống và gắn Google Drive vào `/content/drive` qua `google.colab.drive.mount` khi đang chạy trong Colab (bỏ qua an toàn khi chạy ngoài Colab kể cả khi không cài gói `google`).
+   - Việc phân giải đường dẫn đầy đủ, chặn URL ngoài và kiểm tra tính tương thích checkpoint được thực hiện tập trung tại `notebooks/demo_phase10.py`.
+3. **Ô 3 — Đồng bộ `REPO_REF` và cài môi trường (`setup`):**
+   - Clone repo (nếu chưa có), luôn chạy `git fetch --tags --prune origin` trước khi `git checkout --detach` theo `REPO_REF` để các lần chạy lại luôn nhận ref mới, và in commit hash đã giải phân giải.
+   - Cài `uv==0.13.7`, tạo/tái sử dụng môi trường Python 3.12 (`uv venv --allow-existing --python 3.12`) và cài `-r requirements.txt -e .` theo đúng quy trình trong [`docs/colab-phase10.md`](colab-phase10.md).
+   - Đặt `MPLBACKEND=Agg` và 1 luồng CPU (`OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1`). Riêng `SDL_VIDEODRIVER=offscreen` **chỉ đặt trên Linux** (bao gồm Colab); trên Windows phải để trống `SDL_VIDEODRIVER` và `OFFSCREEN_RENDERING` theo [`docs/pixel-observation.md`](pixel-observation.md), sau đó xác nhận driver SDL không phải `dummy` (và đúng là `offscreen` trên Linux) cùng PyTorch bản CPU.
 4. **Ô 4 — Chạy đối chiếu và hiển thị đầu ra (`run-demo`):**
-   - Gọi `notebooks/demo_phase10.py`, tái sử dụng trực tiếp `hwil.eval.evaluate_episode` (cùng `StepObserver`/`StepTelemetry`), `InstructionRollout`, `TracingInstructionSource` và `hwil.replay_plot.save_gif` để chạy cùng `SCENARIO_SEED` ở hai chế độ `correct` và `empty`.
+   - Gọi `notebooks/demo_phase10.py`, tái sử dụng trực tiếp `hwil.maneuver_diagnostics.trace_language_episode`, `hwil.replay_plot.SceneRecorder`, `hwil.replay_plot.render_snapshot_rgb` và `hwil.replay_plot.save_gif` để chạy cùng `SCENARIO_SEED` ở hai chế độ `correct` và `empty`.
    - Hiển thị inline ảnh động phát lại và biểu đồ chẩn đoán song song, cùng tổng thời gian chạy.
 
 ### Chạy lại cục bộ (tùy chọn)
 
-Nếu đã có checkout cục bộ và tệp `best.pt` trên máy (Linux hoặc Windows đã cài `.venv`), có thể gọi thẳng script bằng Python trong `.venv`:
+Nếu đã có checkout cục bộ và tệp `best.pt` trên máy (đã cài `.venv`), có thể gọi thẳng script bằng Python trong `.venv`. Theo [`docs/pixel-observation.md`](pixel-observation.md), **chỉ đặt `SDL_VIDEODRIVER=offscreen` trên Linux headless**; trên Windows để trống biến này (vì bản SDL trên Windows trả lỗi `offscreen not available`):
+
+**Trên Linux / WSL2 headless:**
 
 ```bash
 SDL_VIDEODRIVER=offscreen MPLBACKEND=Agg \
@@ -45,16 +47,28 @@ SDL_VIDEODRIVER=offscreen MPLBACKEND=Agg \
   --out-dir /tmp/hwil-phase10-demo
 ```
 
+**Trên Windows PowerShell (không đặt `SDL_VIDEODRIVER`):**
+
+```powershell
+$env:MPLBACKEND = "Agg"
+Remove-Item Env:SDL_VIDEODRIVER, Env:OFFSCREEN_RENDERING -ErrorAction SilentlyContinue
+.venv\Scripts\python.exe notebooks/demo_phase10.py `
+  --checkpoint C:\path\to\best.pt `
+  --seed 100001 `
+  --out-dir C:\tmp\hwil-phase10-demo
+```
+
 ## Demo hiển thị những gì
 
 Mọi đầu ra đều đặt **lệnh đúng** (cột trái) cạnh **lệnh rỗng** (cột phải) trên cùng seed môi trường:
 
 | Đầu ra | Tệp / Vị trí | Nội dung |
 |---|---|---|
-| Thông tin checkpoint và parser | Đầu ra văn bản ô 4 | SHA-256 tệp `best.pt`, `training_seed`, `best_epoch`, phiên bản tokenizer (`word-canonical-v1`), ví dụ ánh xạ paraphrase qua luật và từ chối câu ngoài từ vựng (`"Teleport now"` → `OUT_OF_VOCAB`). |
-| GIF phát lại song song | `side_by_side_replay.gif` | Góc nhìn từ trên xuống đồng bộ ở 5 Hz: làn đường `L0–L3`, xe lân cận, xe chủ (xanh dương khi `OK`, vàng cam khi `FALLBACK`, đỏ khi va chạm), waypoint dự đoán chiếu ra hệ tọa độ đường, nhãn `SafetyLayer` và kết quả cuối. |
+| Thông tin repo, checkpoint và parser | Đầu ra văn bản ô 4 | Commit hash thực tế của repo (`repo_commit`, `dirty`), đường dẫn & dung lượng tệp `best.pt`, SHA-256, `training_seed`, `best_epoch`, phiên bản tokenizer (`word-canonical-v1`), ví dụ ánh xạ paraphrase qua luật và từ chối câu ngoài từ vựng (`"Teleport now"` → `OUT_OF_VOCAB`). |
+| GIF phát lại song song | `side_by_side_replay.gif` | Góc nhìn từ trên xuống đồng bộ ở 5 Hz vẽ qua `hwil.replay_plot.render_snapshot_rgb`: làn đường `L0–L3`, xe lân cận (tô đỏ theo trạng thái va chạm sau bước), xe chủ (kèm khung nét đứt tại vị trí va chạm nếu crash), waypoint dự đoán chiếu ra hệ tọa độ đường, nhãn `SafetyLayer` và kết quả cuối. |
 | Biểu đồ chẩn đoán song song | `side_by_side_diagnostics.png` | 3 hàng × 2 cột: (1) waypoint dự đoán trong hệ tọa độ ego (`+x` tiến, `+y` sang phải) tại bước phát lệnh và một bước giữa cửa sổ phản hồi; (2) lý do fallback của `SafetyLayer` ở từng bước `1..30`; (3) quỹ đạo tọa độ ngang/làn và tốc độ ego kèm kết quả cuối. |
-| Bảng kết quả cuối và bảng từng bước | Đầu ra văn bản ô 4 + `summary.json` | Lệnh yêu cầu, đầu vào chuẩn hóa gửi tới mô hình, hoàn tất thao tác (`followed`), va chạm (`crashed`), số lần đổi làn, bước ngoài đường, quãng đường, tốc độ cuối và số lần fallback theo từng mã lý do `SafetyLayer` ở mỗi bước. |
+| Bảng kết quả cuối và bảng từng bước | Đầu ra văn bản ô 4 | Bảng tổng hợp song song (`followed`, `crashed`, số bước sống sót, số lần đổi làn, bước ngoài đường, quãng đường, tốc độ cuối, làn cuối, tổng số fallback/kiểm tra và số lần fallback theo từng mã lý do) cùng bảng từng bước `1..30` (mã `SafetyLayer`, tốc độ, làn và `wp_y10`). |
+| Tóm tắt máy đọc được | `summary.json` | `repo_commit`, `repo_dirty`, `checkpoint`, `checkpoint_metadata`, `env_seed`, `instruction_override`, `gif_frames` và hai khối `correct` / `empty` (mỗi khối gồm `requested_text`, `requested_instruction`, `canonical_decoded`, `followed`, `crashed`, `fallback_count`, `safety_checks`, `fallback_reasons`). |
 
 ## Giới hạn cần nắm rõ
 
