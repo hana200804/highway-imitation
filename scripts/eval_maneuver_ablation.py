@@ -1,13 +1,15 @@
 """Replay one arm of the EXP-24 follow-up on its original held-out scenarios."""
 
 import argparse
+import json
 from pathlib import Path
+from time import perf_counter
 
 import pygame
 import torch
 from eval_language import closed_loop_rows, write_rows
 
-from hwil.config import load_inherited_config, save_run_config
+from hwil.config import load_config, load_inherited_config, save_run_config
 from hwil.dataset import Normalizer, compute_file_sha256, load_dataset_metadata
 from hwil.eval import held_out_seeds, load_eval_config
 
@@ -24,6 +26,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
+    started = perf_counter()
     config = load_inherited_config(CONFIG)
     config.update(load_eval_config(CONFIG.parent / config["eval_config"]))
     config["closed_loop"]["checkpoint_seed"] = args.seed
@@ -46,7 +49,7 @@ def main() -> None:
     )
     pair = {"language": args.checkpoint, "baseline": args.no_language_checkpoint}
     args.output.mkdir(parents=True, exist_ok=False)
-    save_run_config(
+    snapshot = save_run_config(
         {
             **config,
             "mode": "correct",
@@ -62,6 +65,13 @@ def main() -> None:
     rows = closed_loop_rows({args.seed: pair}, config, normalizer, env_seeds, modes=("correct",))
     if write_rows(pending, rows) != len(env_seeds):
         raise ValueError("Incomplete held-out evaluation")
+    metrics = {
+        "git": load_config(snapshot)["git"],
+        "wall_clock_seconds": perf_counter() - started,
+    }
+    (args.output / "evaluation.json").write_text(
+        json.dumps(metrics, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
     pending.rename(args.output / "episodes.csv")
     print(args.output, flush=True)
 

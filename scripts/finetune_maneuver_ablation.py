@@ -2,34 +2,29 @@
 
 import argparse
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 
 import numpy as np
 import torch
 from torch.optim import AdamW
 from torch.utils.data import DataLoader, WeightedRandomSampler
 
-from hwil.config import git_provenance, save_run_config
+from hwil.config import Config, load_config, save_run_config
 from hwil.dataset import Normalizer, WindowDataset, compute_file_sha256
-from hwil.language import Instruction
 from hwil.language_dataset import INSTRUCTIONS, LanguageWindowDataset, load_language_artifacts
 from hwil.seeding import set_seed
 from hwil.split import EpisodeId, load_split, parse_episode_int_id
 from hwil.train import _train_epoch, load_checkpoint
 
 REPO = Path(__file__).resolve().parents[1]
-TARGETS = (Instruction.LANE_RIGHT, Instruction.SPEED_UP)
-SUBSET_SEED = 42
-BATCH_SIZE = 64
-SAMPLES_PER_EPOCH = 4096
-EPOCHS = 2
-LEARNING_RATE = 0.0001
-EXTRA_WEIGHT = 4.0
+CONFIG = REPO / "configs" / "maneuver_ablation.yaml"
 
 
 def load_training_subset(
-    dataset: Path, checkpoint: dict, episode_count: int
+    dataset: Path, checkpoint: dict, episode_count: int, *, subset_seed: int
 ) -> tuple[LanguageWindowDataset, list[EpisodeId]]:
     config = checkpoint["run_config"]
     split_path = dataset / "splits" / "split.json"
@@ -44,7 +39,7 @@ def load_training_subset(
     train = split["train"]
     if not 1 <= episode_count <= len(train):
         raise ValueError(f"Expected 1 to {len(train)} training episodes")
-    indices = np.random.default_rng(SUBSET_SEED).choice(len(train), episode_count, replace=False)
+    indices = np.random.default_rng(subset_seed).choice(len(train), episode_count, replace=False)
     episode_ids = [train[index] for index in sorted(indices)]
     sequence = config["sequence"]
     windows = WindowDataset.from_split(
@@ -84,57 +79,64 @@ def load_training_subset(
     return labeled, episode_ids
 
 
+def maneuver_sampling_weights(
+    labels: np.ndarray, target_labels: Sequence[str], power: float, target_multiplier: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return per-window sampling weights and per-class counts."""
+    counts = np.bincount(labels, minlength=len(INSTRUCTIONS))
+    targets = [INSTRUCTIONS.index(label) for label in target_labels]
+    if (counts[targets] == 0).any():
+        raise ValueError("The training subset needs examples of every target maneuver")
+    weights = counts[labels].astype(float) ** -power
+    weights[np.isin(labels, targets)] *= target_multiplier
+    return weights, counts
+
+
 def run_arm(
     initial: Path,
     data: LanguageWindowDataset,
     episode_ids: list[EpisodeId],
     output: Path,
+    ablation: Config,
     target_multiplier: float,
 ) -> None:
+    started = perf_counter()
     model, checkpoint = load_checkpoint(initial)
     config = checkpoint["run_config"]
     seed = config["seed"]
     set_seed(seed)
-    counts = np.bincount(data.labels, minlength=len(INSTRUCTIONS))
-    targets = [INSTRUCTIONS.index(label) for label in TARGETS]
-    if (counts[targets] == 0).any():
-        raise ValueError("The training subset needs examples of both target maneuvers")
     power = config["language"]["class_sampling_power"]
-    weights = counts[data.labels].astype(float) ** -power
-    weights[np.isin(data.labels, targets)] *= target_multiplier
+    weights, counts = maneuver_sampling_weights(
+        data.labels, ablation["target_labels"], power, target_multiplier
+    )
     sampler = WeightedRandomSampler(
         weights,
-        num_samples=SAMPLES_PER_EPOCH,
+        num_samples=ablation["samples_per_epoch"],
         replacement=True,
         generator=torch.Generator().manual_seed(seed),
     )
-    loader = DataLoader(data, batch_size=BATCH_SIZE, sampler=sampler)
+    loader = DataLoader(data, batch_size=ablation["batch_size"], sampler=sampler)
     optimizer = AdamW(
         model.parameters(),
-        lr=LEARNING_RATE,
+        lr=ablation["learning_rate"],
         weight_decay=config["train"]["weight_decay"],
         betas=tuple(config["train"]["betas"]),
         eps=config["train"]["eps"],
     )
     output.mkdir(parents=True, exist_ok=False)
     settings = {
+        **ablation,
         "initial_checkpoint_sha256": compute_file_sha256(initial),
         "split_sha256": checkpoint["split_file_sha256"],
-        "subset_seed": SUBSET_SEED,
         "train_episodes": episode_ids,
         "window_counts": {label.value: int(counts[i]) for i, label in enumerate(INSTRUCTIONS)},
         "training_seed": seed,
-        "target_labels": [label.value for label in TARGETS],
         "target_multiplier": target_multiplier,
         "class_sampling_power": power,
-        "learning_rate": LEARNING_RATE,
-        "epochs": EPOCHS,
-        "samples_per_epoch": SAMPLES_PER_EPOCH,
-        "batch_size": BATCH_SIZE,
     }
-    save_run_config(settings, output, repo_dir=REPO)
+    git = load_config(save_run_config(settings, output, repo_dir=REPO))["git"]
     losses = []
-    for epoch in range(1, EPOCHS + 1):
+    for epoch in range(1, ablation["epochs"] + 1):
         data.set_epoch(epoch)
         loss = _train_epoch(model, loader, optimizer)
         if not np.isfinite(loss):
@@ -146,14 +148,15 @@ def run_arm(
     checkpoint.update(
         model_state_dict=model.state_dict(),
         initial_git=checkpoint["git"],
-        git=git_provenance(REPO),
+        git=git,
         maneuver_finetune=settings,
     )
     pending = output / "final.pt.partial"
     torch.save(checkpoint, pending)
     pending.rename(output / "final.pt")
+    metrics = {"epoch_losses": losses, "git": git, "wall_clock_seconds": perf_counter() - started}
     (output / "training.json").write_text(
-        json.dumps({"epoch_losses": losses}, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        json.dumps(metrics, indent=2, allow_nan=False) + "\n", encoding="utf-8"
     )
 
 
@@ -162,17 +165,29 @@ def main() -> None:
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--initial-checkpoint", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--train-episodes", type=int, default=128)
+    parser.add_argument("--train-episodes", type=int, help="Override the configured subset size")
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
-    torch.set_num_threads(2)
+    ablation = load_config(CONFIG)
+    if args.train_episodes is not None:
+        ablation["episode_count"] = args.train_episodes
+    torch.set_num_threads(ablation["num_threads"])
     model, checkpoint = load_checkpoint(args.initial_checkpoint)
     del model
-    dataset, episodes = load_training_subset(args.dataset, checkpoint, args.train_episodes)
+    dataset, episodes = load_training_subset(
+        args.dataset, checkpoint, ablation["episode_count"], subset_seed=ablation["subset_seed"]
+    )
     print(f"Loaded {len(dataset)} labeled windows from {len(episodes)} train episodes", flush=True)
-    run_arm(args.initial_checkpoint, dataset, episodes, args.output / "matched", 1.0)
-    run_arm(args.initial_checkpoint, dataset, episodes, args.output / "targeted", EXTRA_WEIGHT)
+    run_arm(args.initial_checkpoint, dataset, episodes, args.output / "matched", ablation, 1.0)
+    run_arm(
+        args.initial_checkpoint,
+        dataset,
+        episodes,
+        args.output / "targeted",
+        ablation,
+        ablation["target_multiplier"],
+    )
 
 
 if __name__ == "__main__":
