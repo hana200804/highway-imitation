@@ -94,7 +94,7 @@ def open_loop_rows(
         run = checkpoint["run_config"]
         loaders, _ = held_out_loaders(run, root, normalizer, tokenizer=tokenizer)
         baseline_loaders = loaders
-        if run["model"].get("vision_embedding_dim"):
+        if run.get("model", {}).get("vision_embedding_dim"):
             baseline_model = {
                 key: value for key, value in run["model"].items() if key != "vision_embedding_dim"
             }
@@ -180,7 +180,7 @@ def closed_loop_rows(
     features = load_text_features(run, root)
     encoder = (
         FrozenSiglip(run["pretrained"], config["pretrained_device"])
-        if run["model"].get("vision_embedding_dim")
+        if run.get("model", {}).get("vision_embedding_dim")
         else None
     )
     if probes and features is not None:
@@ -236,15 +236,18 @@ def closed_loop_rows(
             text_features=features,
         )
         model = models["baseline" if mode == "no_language" else "language"]
+        extra = (
+            {"vision_encoder": encoder.vision}
+            if encoder is not None and mode != "no_language"
+            else {}
+        )
         row = evaluate_episode(
             {**config, "env": {"id": normal["id"], "config": settings}},
             seed,
             (model, normalizer),
             instruction_source=rollout,
-            vision_encoder=encoder.vision
-            if encoder is not None and mode != "no_language"
-            else None,
             prepare_env=setup,
+            **extra,
         )
         if reason is not None and (
             row["instruction_reason"] != reason or row["input_instruction"] != Instruction.KEEP_LANE
@@ -311,12 +314,24 @@ def main() -> None:
         seed: {role: compute_file_sha256(path) for role, path in pair.items()}
         for seed, pair in paths.items()
     }
+    embedding_provenances = [
+        torch.load(pair["language"], map_location="cpu", weights_only=True).get(
+            "embedding_provenance"
+        )
+        for pair in paths.values()
+    ]
+    extra_provenance = {}
+    if any(item is not None for item in embedding_provenances):
+        if any(item != embedding_provenances[0] for item in embedding_provenances):
+            raise ValueError("Checkpoints do not share the same embedding_provenance")
+        extra_provenance["embedding_provenance"] = embedding_provenances[0]
     save_run_config(
         {
             **config,
             "section": args.section,
             "split_sha256": split_hash,
             "checkpoint_sha256": provenance,
+            **extra_provenance,
         },
         output,
         repo_dir=REPO,

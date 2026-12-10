@@ -151,6 +151,21 @@ def test_frozen_rollout_uses_benchmark_label_and_raw_embedding(monkeypatch):
     assert rollout.metrics()["requested_instruction"] == Instruction.LANE_LEFT
 
 
+def test_benchmark_validator_converts_yaml_string_labels_to_instruction():
+    config = load_config(CONFIGS / "language.yaml")
+    held_out = config["paraphrases"]["held_out"]
+    assert all(type(key) is str for key in held_out)
+    tokenizer = WordTokenizer.fit(config["paraphrases"]["train"], **config["tokenizer"])
+    validator = BenchmarkInstructionValidator(tokenizer, ValidatorConfig(), held_out)
+    phrase = held_out["LANE_LEFT"][0]
+    decision = validator.assess(phrase, EgoState(1, 20), Scene(3, 30))
+    assert decision.accepted
+    assert type(decision.parsed_instruction) is Instruction
+    assert decision.parsed_instruction is Instruction.LANE_LEFT
+    with pytest.raises(ValueError, match="NOT_A_LABEL"):
+        BenchmarkInstructionValidator(tokenizer, ValidatorConfig(), {"NOT_A_LABEL": ["bad"]})
+
+
 @pytest.mark.parametrize("modes", [None, ("correct",), ("no_language", "random"), ()])
 def test_closed_loop_rows_runs_only_requested_modes(monkeypatch, modes):
     config = load_config(CONFIGS / "eval_language.yaml")

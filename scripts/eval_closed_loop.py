@@ -89,7 +89,7 @@ def _run_job(config: Config, data_root: Path, job: Job) -> Config:
             _checkpoint_path(config, data_root, policy, training_seed)
         )
         learned = model, normalizer
-        if run["model"].get("vision_embedding_dim"):
+        if run.get("model", {}).get("vision_embedding_dim"):
             settings = run["pretrained"]
             encoder = _vision_encoder(
                 settings["model_id"],

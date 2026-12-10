@@ -31,10 +31,12 @@ class BenchmarkInstructionValidator(InstructionValidator):
         self,
         tokenizer: WordTokenizer,
         config: ValidatorConfig,
-        paraphrases: Mapping[Instruction, Sequence[str]],
+        paraphrases: Mapping[Instruction | str, Sequence[str]],
     ) -> None:
         super().__init__(tokenizer, config)
-        self.labels = {text: label for label, phrases in paraphrases.items() for text in phrases}
+        self.labels = {
+            text: Instruction(label) for label, phrases in paraphrases.items() for text in phrases
+        }
         if len(self.labels) != sum(map(len, paraphrases.values())):
             raise ValueError("Benchmark paraphrases must be unique")
 
