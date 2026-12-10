@@ -2,12 +2,12 @@
 
 import json
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
-from math import ceil, dist, isclose
+from math import ceil, dist, isclose, isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -100,6 +100,15 @@ def install_idm_ego(env: AbstractEnv) -> IDMVehicle:
     return expert
 
 
+def expert_speeds(settings: Mapping[str, Any], seed: int) -> tuple[float, float]:
+    """Draw an initial speed and keep a fixed IDM target speed above that range."""
+    lower, upper = map(float, settings["initial_mps"])
+    target = float(settings["target_mps"])
+    if not all(map(isfinite, (lower, upper, target))) or not 0 < lower <= upper < target:
+        raise ValueError("Expected positive finite initial speeds below the IDM target")
+    return float(np.random.default_rng(seed).uniform(lower, upper)), target
+
+
 def collect_episode(config: Config, seed: int) -> Episode:
     """Record world-frame states and the last applied action of each policy step."""
     collection_seeds(seed, 1)
@@ -131,6 +140,8 @@ def collect_episode(config: Config, seed: int) -> Episode:
         )
         rollout.reset(seed=seed)
         expert = install_idm_ego(env)
+        if "expert_speed" in config["data"]:
+            expert.speed, expert.target_speed = expert_speeds(config["data"]["expert_speed"], seed)
         idle = env.action_type.actions_indexes["IDLE"]
 
         while True:
@@ -216,7 +227,13 @@ def _summarize(speeds: list[np.ndarray], actions: list[np.ndarray], lane_changes
     }
 
 
-def collect_dataset(config: Config, data_root: Path, *, repo_dir: Path) -> Path:
+def collect_dataset(
+    config: Config,
+    data_root: Path,
+    *,
+    repo_dir: Path,
+    episode_filter: Callable[[dict[str, np.ndarray]], str | None] | None = None,
+) -> Path:
     """Collect a dataset and publish its directory after all episodes are written."""
     settings = config["data"]
     seeds = collection_seeds(settings["seed_start"], settings["episodes"])
@@ -243,6 +260,8 @@ def collect_dataset(config: Config, data_root: Path, *, repo_dir: Path) -> Path:
             arrays = episode.arrays
             episode_id = f"episode_{seed:06d}"
             reason = _drop_reason(arrays, min_frames)
+            if reason is None and episode_filter is not None:
+                reason = episode_filter(arrays)
             filename = None
             if reason is None:
                 filename = f"{episode_id}.npz"

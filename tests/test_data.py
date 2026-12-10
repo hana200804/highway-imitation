@@ -114,3 +114,57 @@ def test_dataset_keeps_valid_episode_and_logs_crash(tmp_path, monkeypatch, tiny_
         expected = collect_episode(tiny_config, seed=0).arrays
         for key in expected:
             np.testing.assert_array_equal(saved[key], expected[key])
+
+
+def test_collect_dataset_applies_episode_filter_only_after_standard_checks(tmp_path, monkeypatch):
+    config = {
+        "data": {
+            "version": "filtered",
+            "seed_start": 10,
+            "episodes": 3,
+            "min_frames": 2,
+            "workers": 1,
+        }
+    }
+    ego = np.zeros((2, 6), dtype=np.float32)
+
+    def collect_synthetic_episode(config, seed):
+        rows = ego.copy()
+        rows[:, 3] = seed
+        return data.Episode(
+            {
+                "t": np.array([0.2, 0.4]),
+                "ego": rows,
+                "ego_lane_index": np.array([0, 0]),
+                "expert_action": np.zeros((2, 2)),
+                "neighbors": np.zeros((2, 1, 5)),
+                "crashed": np.array([False, seed == 12]),
+                "off_road": np.array([False, False]),
+            },
+            env_config={},
+        )
+
+    filtered_speeds = []
+
+    def reject(arrays):
+        speed = arrays["ego"][0, 3]
+        filtered_speeds.append(speed)
+        return "no_speedup_window_in_band" if speed == 11 else None
+
+    monkeypatch.setattr(data, "collect_episode", collect_synthetic_episode)
+    monkeypatch.setattr(data, "git_provenance", lambda repo: {"commit": "abc123", "dirty": False})
+    dataset = collect_dataset(config, tmp_path, repo_dir=tmp_path, episode_filter=reject)
+    metadata = json.loads((dataset / "metadata.json").read_text(encoding="utf-8"))
+    assert filtered_speeds == [10, 11]
+    assert metadata["counts"] == {
+        "collected": 3,
+        "kept": 1,
+        "dropped": 2,
+        "dropped_by_reason": {"no_speedup_window_in_band": 1, "crashed": 1},
+    }
+    assert [episode["drop_reason"] for episode in metadata["episodes"]] == [
+        None,
+        "no_speedup_window_in_band",
+        "crashed",
+    ]
+    assert [path.name for path in dataset.glob("*.npz")] == ["episode_000010.npz"]

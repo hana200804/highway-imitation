@@ -16,10 +16,11 @@ import gymnasium as gym
 import numpy as np
 import torch
 from highway_env.envs.common.abstract import AbstractEnv
+from highway_env.envs.common.action import ContinuousAction
 from torch import Tensor, nn
 
 from hwil.config import Config
-from hwil.controller import PurePursuitController
+from hwil.controller import PurePursuitController, to_env_action
 from hwil.dataset import Normalizer, compute_file_sha256
 from hwil.eval import RolloutHook, StepObserver, StepTelemetry, evaluate_episode
 from hwil.language import (
@@ -43,7 +44,7 @@ class PredictorInputRecord:
     step: int
     elapsed_before: int
     in_response_window: bool
-    decoded_tokens: str
+    decoded_tokens: str | None
     token_ids: tuple[int, ...]
     mask_sum: int
     ego_speed_input: float | None
@@ -60,14 +61,15 @@ class TracingInstructionSource:
     def before_predict(self, env: AbstractEnv, step: int, batch: dict[str, Tensor]) -> None:
         elapsed_before = self.inner.elapsed
         self.inner.before_predict(env, step, batch)
-        token_ids = tuple(int(v) for v in batch["instr_tokens"][0].tolist())
-        mask_sum = int(batch["instr_mask"][0].sum().item())
+        tokens = batch.get("instr_tokens")
+        token_ids = tuple(tokens[0].tolist()) if tokens is not None else ()
+        mask_sum = int(batch["instr_mask"][0].sum().item()) if tokens is not None else 0
         ego_speed = float(batch["ego_speed"][0, 0].item()) if "ego_speed" in batch else None
         self.inputs_by_step[step] = PredictorInputRecord(
             step=step,
             elapsed_before=elapsed_before,
             in_response_window=elapsed_before < self.inner.response_steps,
-            decoded_tokens=self.tokenizer.decode(token_ids),
+            decoded_tokens=self.tokenizer.decode(token_ids) if tokens is not None else None,
             token_ids=token_ids,
             mask_sum=mask_sum,
             ego_speed_input=ego_speed,
@@ -342,7 +344,7 @@ def trace_language_episode(
 
 
 def capture_t6_pixel_history(config: Config, env_seed: int) -> tuple[np.ndarray, float, int]:
-    """Run the 5 warmup steps and return the exact t=6 (K, W, H) uint8 pixel history."""
+    """Return the (K, W, H) pixel history available at the first inference step."""
     normal = config["traffic_envs"]["normal"]
     env_settings = {
         **normal["config"],
@@ -352,13 +354,18 @@ def capture_t6_pixel_history(config: Config, env_seed: int) -> tuple[np.ndarray,
     history_frames = config["sequence"]["history_frames"]
     with gym.make(normal["id"], config=env_settings) as wrapped:
         env = wrapped.unwrapped
-        obs, _ = wrapped.reset(seed=env_seed)
+        wrapped.reset(seed=env_seed)
+        if not isinstance(env.action_type, ContinuousAction):
+            raise ValueError("Learned policy requires ContinuousAction")
+        idle = to_env_action(0.0, 0.0, env.action_type)
         frames: list[np.ndarray] = []
-        for step in range(1, history_frames + 2):
-            if step > 1:
-                frames.append(latest_pixel_frame(obs))
-            if step <= history_frames:
-                obs, _, _, _, _ = wrapped.step(np.zeros(2, dtype=np.float32))
+        for step in range(1, history_frames + 1):
+            obs, _, terminated, truncated, _ = wrapped.step(idle)
+            if terminated or truncated or env.vehicle.crashed:
+                raise ValueError(
+                    f"Episode seed {env_seed} ended at warmup step {step} before first inference"
+                )
+            frames.append(latest_pixel_frame(obs))
         stacked = np.stack(frames)
         pixel_hist = build_pixel_history(stacked, t=len(stacked) - 1, history_frames=history_frames)
         return pixel_hist, float(env.vehicle.speed), int(env.vehicle.lane_index[2])
