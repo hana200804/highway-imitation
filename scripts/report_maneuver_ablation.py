@@ -5,6 +5,7 @@ import csv
 from pathlib import Path
 from statistics import mean
 
+from hwil.eval_report import match_cases
 from hwil.language import Instruction
 
 ARMS = ("baseline", "matched", "targeted")
@@ -19,15 +20,6 @@ def read_episodes(directory: Path, seed: int) -> dict[int, dict[str, str]]:
     if any(row["mode"] != "correct" or int(row["training_seed"]) != seed for row in rows):
         raise ValueError(f"Expected correct-instruction episodes for training seed {seed}")
     return episodes
-
-
-def match_cases(reference: dict[int, dict], candidate: dict[int, dict]) -> None:
-    if reference.keys() != candidate.keys():
-        raise ValueError("Compared arms must use the same environment seeds")
-    fields = ("training_seed", "instruction_text", "requested_instruction", "instruction_accepted")
-    for seed, row in reference.items():
-        if any(row[field] != candidate[seed][field] for field in fields):
-            raise ValueError(f"Compared arms use different requests on environment seed {seed}")
 
 
 def summarize(episodes: list[dict], matched: list[dict]) -> dict:

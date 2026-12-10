@@ -6,6 +6,16 @@ import numpy as np
 
 from hwil.dataset import EGO_SPEED_INDEX, verified_window_indices
 from hwil.language import Instruction, LabelThresholds, LabelWindow, label_instruction
+from hwil.language_dataset import INSTRUCTIONS
+
+
+def fixed_class_weights(original: np.ndarray, labels: np.ndarray, power: float) -> np.ndarray:
+    """Hold each class's total sampling mass fixed when its window count changes."""
+    original_counts = np.bincount(original, minlength=len(INSTRUCTIONS))
+    augmented_counts = np.bincount(labels, minlength=len(INSTRUCTIONS))
+    if (original_counts[labels] == 0).any():
+        raise ValueError("An augmented class is missing from the original data")
+    return original_counts[labels].astype(float) ** (1 - power) / augmented_counts[labels]
 
 
 def speed_band(speeds: np.ndarray, anchor_mps: Sequence[float]) -> np.ndarray:

@@ -29,7 +29,7 @@ EXTRA_WEIGHT = 4.0
 
 
 def load_training_subset(
-    dataset: Path, checkpoint: dict, episode_count: int
+    dataset: Path, checkpoint: dict, episode_count: int | None
 ) -> tuple[LanguageWindowDataset, list[EpisodeId]]:
     config = checkpoint["run_config"]
     split_path = dataset / "splits" / "split.json"
@@ -41,11 +41,14 @@ def load_training_subset(
     ):
         raise ValueError("Training data does not match the starting checkpoint")
     split = load_split(split_path, dataset_dir=dataset)
-    train = split["train"]
-    if not 1 <= episode_count <= len(train):
-        raise ValueError(f"Expected 1 to {len(train)} training episodes")
-    indices = np.random.default_rng(SUBSET_SEED).choice(len(train), episode_count, replace=False)
-    episode_ids = [train[index] for index in sorted(indices)]
+    episode_ids = split["train"]
+    if episode_count is not None:
+        if not 1 <= episode_count <= len(episode_ids):
+            raise ValueError(f"Expected 1 to {len(episode_ids)} training episodes")
+        indices = np.random.default_rng(SUBSET_SEED).choice(
+            len(episode_ids), episode_count, replace=False
+        )
+        episode_ids = [episode_ids[index] for index in sorted(indices)]
     sequence = config["sequence"]
     windows = WindowDataset.from_split(
         dataset,

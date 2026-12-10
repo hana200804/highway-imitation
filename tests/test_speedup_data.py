@@ -3,7 +3,7 @@ import pytest
 
 from hwil.data import expert_speeds
 from hwil.language import LabelThresholds
-from hwil.speedup_data import speed_band, speedup_anchors
+from hwil.speedup_data import fixed_class_weights, speed_band, speedup_anchors
 
 
 def test_expert_speed_draw_is_reproducible_and_below_target():
@@ -29,3 +29,13 @@ def test_speedup_anchors_require_speed_gain_without_lane_change():
     ]
     with pytest.raises(ValueError, match="speed band"):
         speed_band(ego[:, 3], [26, 24])
+
+
+def test_augmentation_preserves_sampling_mass_per_class():
+    original = np.array([0, 0, 0, 0, 3])
+    augmented = np.append(original, [3, 3])
+    weights = fixed_class_weights(original, augmented, 0.5)
+    assert weights[:4].sum() == 2
+    assert weights[4:].sum() == pytest.approx(1)
+    assert weights[4] == weights[5] == weights[6]
+    assert np.array_equal(fixed_class_weights(original, original, 0.5), [0.5] * 4 + [1])

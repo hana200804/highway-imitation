@@ -2,6 +2,7 @@
 
 import csv
 from collections import defaultdict
+from math import comb
 from pathlib import Path
 from statistics import mean, stdev
 
@@ -24,6 +25,22 @@ DISPLAY_NAMES = {
     "pixels": "Pixel CNN",
     "pixels_speed": "Pixel CNN + tốc độ",
 }
+
+
+def exact_mcnemar(wins: int, losses: int) -> float:
+    """Return the two-sided exact McNemar p-value for the discordant pairs."""
+    discordant = wins + losses
+    tail = sum(comb(discordant, k) for k in range(min(wins, losses) + 1))
+    return min(1.0, 2 * tail / 2**discordant)
+
+
+def match_cases(reference: dict[int, dict], candidate: dict[int, dict]) -> None:
+    if reference.keys() != candidate.keys():
+        raise ValueError("Compared arms must use the same environment seeds")
+    fields = ("training_seed", "instruction_text", "requested_instruction", "instruction_accepted")
+    for seed, row in reference.items():
+        if any(row[field] != candidate[seed][field] for field in fields):
+            raise ValueError(f"Compared arms use different requests on environment seed {seed}")
 
 
 def _score_run(rows: list[Config]) -> Config:
