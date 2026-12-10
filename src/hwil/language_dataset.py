@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
+from torch import Tensor
 from torch.utils.data import Dataset, WeightedRandomSampler
 
 from hwil.config import Config, load_config
@@ -50,6 +51,7 @@ class LanguageWindowDataset(Dataset[dict[str, Any]]):
         split: str,
         seed: int,
         instruction_dropout: float = 0.0,
+        text_features: dict[str, Tensor] | None = None,
     ) -> None:
         if not 0 <= instruction_dropout <= 1:
             raise ValueError("Instruction dropout must be between 0 and 1")
@@ -68,19 +70,19 @@ class LanguageWindowDataset(Dataset[dict[str, Any]]):
         self.normalizer = windows.normalizer
         self.tokenizer = tokenizer
         self.language_config = config
+        self.text_features = text_features
         self.seed = seed
         self.labels = np.array([INSTRUCTIONS.index(Instruction(label)) for label in labels])
         self._phrases = [tuple(pool[label]) for label in INSTRUCTIONS]
         if any(text not in self._phrases[label] for label, text in zip(self.labels, texts)):
             raise ValueError(f"Annotation text outside its paraphrase pool: {annotation_path}")
-        self._tokens = [
-            torch.from_numpy(np.stack([tokenizer.encode(text)[0] for text in phrases]))
-            for phrases in self._phrases
+        self._encodings = [
+            [self.encode_text(text) for text in phrases] for phrases in self._phrases
         ]
         self._train = split == "train"
         self._instruction_dropout = instruction_dropout
         self._drop_instruction = np.zeros(len(windows), dtype=bool)
-        self._empty_tokens = torch.full((tokenizer.max_length,), WordTokenizer.PAD_ID)
+        self._empty = self.encode_text("")
         self._wording = np.array(
             [self._phrases[label].index(text) for label, text in zip(self.labels, texts)]
         )
@@ -96,18 +98,20 @@ class LanguageWindowDataset(Dataset[dict[str, Any]]):
     def __len__(self) -> int:
         return len(self.windows)
 
+    def encode_text(self, text: str) -> dict[str, Tensor]:
+        return encode_text(text, self.tokenizer, self.text_features)
+
     def __getitem__(self, index: int) -> dict[str, Any]:
         batch = self.windows[index]
         label = self.labels[index]
-        tokens = (
-            self._empty_tokens
+        instruction = (
+            self._empty
             if self._drop_instruction[index]
-            else self._tokens[label][self._wording[index]]
+            else self._encodings[label][self._wording[index]]
         )
         return {
             **batch,
-            "instr_tokens": tokens,
-            "instr_mask": tokens != WordTokenizer.PAD_ID,
+            **instruction,
             "instr_class": int(label),
         }
 
@@ -120,3 +124,12 @@ class LanguageWindowDataset(Dataset[dict[str, Any]]):
         return WeightedRandomSampler(
             weights, len(self), generator=torch.Generator().manual_seed(seed), replacement=True
         )
+
+
+def encode_text(
+    text: str, tokenizer: WordTokenizer, text_features: dict[str, Tensor] | None
+) -> dict[str, Tensor]:
+    if text_features is not None:
+        return {"instr_features": text_features[text]}
+    tokens, mask = tokenizer.encode(text)
+    return {"instr_tokens": torch.from_numpy(tokens), "instr_mask": torch.from_numpy(mask)}

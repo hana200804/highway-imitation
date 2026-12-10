@@ -3,7 +3,6 @@
 from collections.abc import Callable, Mapping, Sequence
 from random import Random
 
-import torch
 from highway_env.envs.common.abstract import AbstractEnv
 from torch import Tensor
 
@@ -16,9 +15,27 @@ from hwil.language import (
     Instruction,
     InstructionValidator,
     NeighborState,
+    Reason,
     Scene,
     sample_paraphrase,
 )
+from hwil.language_dataset import encode_text
+
+
+class BenchmarkInstructionValidator(InstructionValidator):
+    """Use the known evaluation label for scene eligibility and outcome scoring."""
+
+    def __init__(self, *args, paraphrases: Mapping[Instruction, Sequence[str]], **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.labels = {text: label for label, phrases in paraphrases.items() for text in phrases}
+        if len(self.labels) != sum(map(len, paraphrases.values())):
+            raise ValueError("Benchmark paraphrases must be unique")
+
+    def assess(self, instruction_text: str, ego_state: EgoState, scene: Scene) -> Decision:
+        label = self.labels.get(instruction_text)
+        if label is None:
+            return Decision(False, Reason.LOW_CONFIDENCE, None, 0.0)
+        return self.assess_label(label, ego_state, scene)
 
 
 def instruction_scene(env: AbstractEnv) -> tuple[EgoState, Scene]:
@@ -54,6 +71,7 @@ class InstructionRollout:
         seed: int,
         response_steps: int,
         speed_delta_mps: float,
+        text_features: dict[str, Tensor] | None = None,
     ) -> None:
         if mode not in ABLATIONS or response_steps < 1 or speed_delta_mps <= 0:
             raise ValueError("Invalid instruction rollout settings")
@@ -64,6 +82,7 @@ class InstructionRollout:
         self.rng = Random(seed)
         self.response_steps = response_steps
         self.speed_delta_mps = speed_delta_mps
+        self.text_features = text_features
         self.fallback_text = paraphrases[Instruction.KEEP_LANE][0]
         self.fallback = self._encode(self.fallback_text)
         self.request: str | None = None
@@ -77,9 +96,9 @@ class InstructionRollout:
         self.first_lane: int | None = None
         self.followed = False
 
-    def _encode(self, text: str) -> tuple[Tensor, Tensor]:
-        tokens, mask = self.validator.tokenizer.encode(text)
-        return torch.from_numpy(tokens)[None, :], torch.from_numpy(mask)[None, :]
+    def _encode(self, text: str) -> dict[str, Tensor]:
+        inputs = encode_text(text, self.validator.tokenizer, self.text_features)
+        return {key: value.unsqueeze(0) for key, value in inputs.items()}
 
     def _submit(self, env: AbstractEnv, step: int) -> None:
         self.request = self.source(env)
@@ -114,8 +133,7 @@ class InstructionRollout:
         if self.decision is None:
             self._submit(env, step)
         if self.mode != "no_language":
-            tokens = self.input if self.elapsed < self.response_steps else self.fallback
-            batch["instr_tokens"], batch["instr_mask"] = tokens
+            batch.update(self.input if self.elapsed < self.response_steps else self.fallback)
 
     def _speed_met(self, label: Instruction | None, speed: float) -> bool:
         delta = speed - self.initial.speed_mps

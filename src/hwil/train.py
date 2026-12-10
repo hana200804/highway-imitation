@@ -32,11 +32,22 @@ def load_training_config(path: str | Path, overrides: Mapping[str, Any] | None =
     return load_data_config(path, overrides)
 
 
+def _on_device(batch: dict[str, Any], device: torch.device) -> dict[str, Any]:
+    if device.type == "cpu":
+        return batch
+    return {
+        key: value.to(device) if isinstance(value, Tensor) else value
+        for key, value in batch.items()
+    }
+
+
 def _train_epoch(model: nn.Module, loader: DataLoader, optimizer: AdamW) -> float:
     model.train()
+    device = next(model.parameters()).device
     loss_sum = 0.0
     samples = 0
     for batch in loader:
+        batch = _on_device(batch, device)
         target = batch["target"]
         optimizer.zero_grad(set_to_none=True)
         loss = l1_loss(model(batch), target)
@@ -55,9 +66,11 @@ def evaluate_policy(
 ) -> dict[str, float]:
     """Evaluate in metres, with raw model outputs and targets when no normalizer is supplied."""
     model.eval()
+    device = next(model.parameters(), torch.empty(0)).device
     loss_sum = ade_sum = fde_sum = 0.0
     samples = 0
     for batch in loader:
+        batch = _on_device(batch, device)
         target = batch["target"]
         pred = model(batch)
         loss_sum += l1_loss(pred, target).item() * len(target)
@@ -82,7 +95,7 @@ def train(
     run_dir: str | Path,
     repo_dir: str | Path = ".",
 ) -> Path:
-    """Train on CPU and return the best checkpoint path.
+    """Train and return the best checkpoint path.
 
     Build the training loader with train.batch_size from the effective config.
     Pass the fitted normalizer's JSON-compatible stats for the checkpoint. Seed
@@ -98,6 +111,7 @@ def train(
         raise ValueError("data.version must be a nonempty string")
 
     set_seed(config["seed"])
+    device = torch.device(settings.get("device", "cpu"))
     model = build_model(config)
     dataset = train_loader.dataset
     if isinstance(model, PixelPolicy) and model.use_ego_speed:
@@ -107,6 +121,7 @@ def train(
         model.fit_ego_speed_normalizer(
             windows.ego_speeds, std_floor=normalization_stats["std_floor"]
         )
+    model.to(device)
     optimizer = AdamW(
         model.parameters(),
         lr=settings["lr"],
@@ -130,6 +145,8 @@ def train(
         checkpoint["split_file_sha256"] = normalization_stats["split_file_sha256"]
     if "versions" in config["data"]:
         checkpoint["data_versions"] = list(config["data"]["versions"])
+    if "embedding_provenance" in config:
+        checkpoint["embedding_provenance"] = config["embedding_provenance"]
     if config["model"].get("language"):
         if not isinstance(dataset, LanguageWindowDataset):
             raise ValueError("Language training requires a LanguageWindowDataset")

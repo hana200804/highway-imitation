@@ -214,6 +214,28 @@ def test_online_speed_input_is_aligned_with_latest_post_step_image():
         torch.testing.assert_close(batch[key][0], offline[key])
 
 
+def test_frozen_vision_history_and_text_head_can_be_combined():
+    episode = _synthetic_episode()
+    features = np.arange(len(episode["ego"]) * 3, dtype=np.float32).reshape(-1, 3)
+    episode["vision_features"] = features
+    dataset = WindowDataset([episode], include_ego_speed=True)
+    sample = dataset[2]
+    torch.testing.assert_close(sample["vision_features"], torch.from_numpy(features[2:7]))
+    assert "pixels" not in sample
+
+    config = load_training_config(CONFIGS / "model_siglip_vision_text.yaml")
+    config["model"].update(vision_embedding_dim=3, text_embedding_dim=2)
+    model = build_model(config)
+    prediction = model(
+        {
+            "vision_features": sample["vision_features"].unsqueeze(0),
+            "ego_speed": sample["ego_speed"].unsqueeze(0),
+            "instr_features": torch.tensor([[0.25, 0.75]]),
+        }
+    )
+    assert prediction.shape == (1, 10, 2)
+
+
 @torch.inference_mode()
 def test_pixel_language_fusion_uses_causal_windows_and_unmasked_tokens(tmp_path):
     config = load_training_config(CONFIGS / "model_pixels_speed_language.yaml")

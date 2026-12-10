@@ -115,6 +115,32 @@ def test_exp24_reuses_raw_annotations_with_canonical_tokens_and_train_only_dropo
     torch.testing.assert_close(val[0]["instr_mask"], torch.from_numpy(mask))
 
 
+def test_frozen_ablation_uses_each_raw_phrase_and_the_encoded_empty_string():
+    paraphrases = CONFIG["paraphrases"]
+    tokenizer = WordTokenizer.fit(paraphrases["train"], **CONFIG["tokenizer"])
+    held_out = paraphrases["held_out"]
+    raw_phrases = [text for texts in held_out.values() for text in texts]
+    features = {text: torch.tensor([float(i)]) for i, text in enumerate(["", *raw_phrases])}
+    label = Instruction.LANE_LEFT
+    labels = list(Instruction)
+    batch = {
+        "instr_features": features[held_out[label][1]].unsqueeze(0),
+        "instr_class": torch.tensor([labels.index(label)]),
+    }
+    transform = OpenLoopInstructions(tokenizer, held_out, seed=17, text_features=features)
+    torch.testing.assert_close(
+        transform.apply(batch, "correct")["instr_features"],
+        features[held_out[label][1]].unsqueeze(0),
+    )
+    torch.testing.assert_close(
+        transform.apply(batch, "empty")["instr_features"], features[""].unsqueeze(0)
+    )
+    other = transform.apply(batch, "random")["instr_features"][0]
+    assert any(
+        torch.equal(other, features[text]) for text in raw_phrases if text not in held_out[label]
+    )
+
+
 def test_mcnemar_compares_only_accepted_paired_maneuvers():
     rows = []
     for mode, follows in (

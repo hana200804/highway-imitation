@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from hwil.config import Config, resolve_data_root
 from hwil.data import load_data_config
 from hwil.language_dataset import LanguageWindowDataset, load_language_artifacts
 from hwil.pixels import PIXEL_POLICY_TYPES, PIXEL_SPEED_POLICY, build_pixel_history
+from hwil.pretrained import bind_embedding_caches, cache_path, load_text_features
 from hwil.split import (
     SPLIT_NAMES,
     EpisodeId,
@@ -584,6 +586,7 @@ class WindowDataset(Dataset[dict[str, Any]]):
         anchor_speeds: list[np.ndarray] = []
         # Store each frame once and slice histories at their existing window anchors.
         self._pixel_frames: dict[int, np.ndarray] = {}
+        self._vision_frames: dict[int, np.ndarray] = {}
         for idx, item in enumerate(episodes):
             if isinstance(item, tuple) and len(item) == 2:
                 ep_id, ep_arrays = item
@@ -593,6 +596,11 @@ class WindowDataset(Dataset[dict[str, Any]]):
                 raise TypeError("Each episode must be an arrays mapping or (episode_id, arrays)")
             if "pixels" in ep_arrays:
                 self._pixel_frames[parse_episode_int_id(ep_id)] = _episode_pixels(ep_arrays)
+            if "vision_features" in ep_arrays:
+                features = ep_arrays["vision_features"]
+                if features.ndim != 2 or len(features) != len(ep_arrays["ego"]):
+                    raise ValueError(f"Vision embeddings do not align with episode {ep_id}")
+                self._vision_frames[parse_episode_int_id(ep_id)] = features
             windows = build_episode_windows(
                 ep_arrays,
                 episode_id=ep_id,
@@ -605,6 +613,8 @@ class WindowDataset(Dataset[dict[str, Any]]):
                 anchor_speeds.append(ep_arrays["ego"][windows.t, EGO_SPEED_INDEX])
         if self._pixel_frames and len(self._pixel_frames) != len(per_episode):
             raise ValueError("Pixel windows require pixel frames and a unique ID for each episode")
+        if self._vision_frames and len(self._vision_frames) != len(per_episode):
+            raise ValueError("Vision windows require embeddings and a unique ID for each episode")
 
         self.history_frames = history_frames
         self.prediction_steps = prediction_steps
@@ -662,13 +672,20 @@ class WindowDataset(Dataset[dict[str, Any]]):
         normalizer: Normalizer | None = None,
         load_pixels: bool = True,
         include_ego_speed: bool = False,
+        vision_cache: Path | None = None,
     ) -> "WindowDataset":
         """Load kept ``.npz`` files for ``episode_ids`` from ``dataset_dir``."""
         base_dir = Path(dataset_dir)
-        episodes = [
-            (ep_id, load_episode_npz(episode_file(base_dir, ep_id), load_pixels=load_pixels))
-            for ep_id in episode_ids
-        ]
+        episodes = []
+        cache = np.load(vision_cache, allow_pickle=False) if vision_cache else nullcontext()
+        with cache as archive:
+            for ep_id in episode_ids:
+                arrays = load_episode_npz(
+                    episode_file(base_dir, ep_id), load_pixels=load_pixels and archive is None
+                )
+                if archive is not None:
+                    arrays["vision_features"] = archive[str(parse_episode_int_id(ep_id))]
+                episodes.append((ep_id, arrays))
         return cls(
             episodes,
             history_frames=history_frames,
@@ -709,6 +726,12 @@ class WindowDataset(Dataset[dict[str, Any]]):
                 frames, t=self.raw_windows.t[index], history_frames=self.history_frames
             )
             extras["pixels"] = torch.from_numpy(history)
+        if self._vision_frames:
+            frames = self._vision_frames[int(self.raw_windows.episode_id[index])]
+            anchor = self.raw_windows.t[index]
+            extras["vision_features"] = torch.from_numpy(
+                frames[anchor - self.history_frames + 1 : anchor + 1]
+            )
         if self.ego_speeds is not None:
             extras["ego_speed"] = self.ego_speeds[index]
         return extras
@@ -852,6 +875,12 @@ def make_dataloaders(
     load_pixels = (
         observation.get("type") == "GrayscaleObservation" or model_type in PIXEL_POLICY_TYPES
     )
+    bind_embedding_caches(cfg, root)
+    vision_cache = (
+        cache_path(cfg, root, "vision")
+        if cfg.get("model", {}).get("vision_embedding_dim")
+        else None
+    )
 
     dataset_dir = root / "datasets" / version
     splits_dir = dataset_dir / "splits"
@@ -881,6 +910,7 @@ def make_dataloaders(
             normalizer=normalizer,
             load_pixels=load_pixels,
             include_ego_speed=model_type == PIXEL_SPEED_POLICY,
+            vision_cache=vision_cache,
         )
         for name in SPLIT_NAMES
     }
@@ -892,6 +922,7 @@ def make_dataloaders(
     if cfg.get("model", {}).get("language", False):
         language_dir = dataset_dir / "language"
         tokenizer, language_config = load_language_artifacts(language_dir, cfg, split_sha256)
+        features = load_text_features(cfg, root)
         datasets = {
             name: LanguageWindowDataset(
                 dataset,
@@ -901,6 +932,7 @@ def make_dataloaders(
                 split=name,
                 seed=loader_seed,
                 instruction_dropout=cfg["language"].get("instruction_dropout", 0.0),
+                text_features=features,
             )
             for name, dataset in datasets.items()
         }

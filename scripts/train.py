@@ -21,10 +21,13 @@ def main() -> None:
         "--seed", required=True, type=int, help="Model initialization and loader seed"
     )
     parser.add_argument("--runs-dir", type=Path, help="Parent directory for new training runs")
+    parser.add_argument("--device", choices=("cpu", "cuda"), help="Device for training")
     args = parser.parse_args()
 
     data_root = resolve_data_root()
     config = load_training_config(args.config, {"seed": args.seed})
+    if args.device is not None:
+        config["train"]["device"] = args.device
     model_type = config["model"]["type"]
     run_name = model_type
     if config["model"].get("language"):
@@ -58,6 +61,7 @@ def main() -> None:
     )
     train_seconds = perf_counter() - started
     model, checkpoint = load_checkpoint(path)
+    model.to(config["train"].get("device", "cpu"))
     metrics = {
         "model": run_name,
         "seed": args.seed,

@@ -1,0 +1,3 @@
+extends: model_siglip_text.yaml
+model:
+  vision_embedding_dim: 768
