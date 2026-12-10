@@ -17,3 +17,12 @@ Lượt kiểm tra trên Windows với Intel Core i5-11400H, một luồng CPU v
 SafetyLayer chấp nhận cửa sổ ở khung 22 của `episode_000001`. Với đồng hồ muộn, cùng cửa sổ trả `STALE_OBSERVATION`. Hai lượt thử ban đầu dùng giao thông dày hơn đều từ chối mọi cửa sổ test. Cấu hình demo sau đó giảm số xe nền và tăng thời lượng episode cùng số lượt cập nhật mô hình.
 
 Mô hình chạy nhanh chỉ được huấn luyện trong vòng vài phút để minh họa quy trình. Trong episode closed-loop seed 100000, SafetyLayer từ chối cả 46 dự đoán đã kiểm tra và xe dùng lệnh phanh dự phòng. Xe đi 165,97 m và không va chạm. Mặc định notebook dùng `USE_RELEASE = True` và `TAG = "v1.0"`, tải gói phát hành chính thức và bỏ qua bước huấn luyện. Lượt chạy trên Colab ngày 2026-12-07 theo đường này mất 35,54 giây. Trong episode closed-loop seed 100000, xe không va chạm, đi 244,91 m và SafetyLayer không từ chối lần nào trong 46 lần kiểm tra.
+
+## Biến thể Phase 10 — Pixel CNN có tốc độ ego và chỉ dẫn ngôn ngữ (EXP-24)
+
+Notebook [`demo_phase10_colab.ipynb`](demo_phase10_colab.ipynb) (gọi [`demo_phase10.py`](demo_phase10.py)) là biến thể riêng cho checkpoint **EXP-24** của Phase 10, giữ nguyên demo v1.0 ở trên:
+
+- Clone mã nguồn tại commit cố định (`PINNED_COMMIT`), cài môi trường Python 3.12 theo [`docs/colab-phase10.md`](../docs/colab-phase10.md) và đặt `SDL_VIDEODRIVER=offscreen`.
+- Đọc trực tiếp tệp checkpoint `best.pt` từ đường dẫn Google Drive dưới `MyDrive/hwil-phase10-backup` (cấu hình ở ô đầu tiên, không tải checkpoint từ URL ngoài).
+- Chạy **cùng một seed kịch bản hai lần** (`mode="correct"` so với `mode="empty"`) qua `hwil.eval.evaluate_episode` và `StepObserver`/`StepTelemetry`, rồi hiển thị song song GIF phát lại, waypoint dự đoán trong hệ tọa độ ego, lý do fallback của `SafetyLayer` theo từng bước và kết quả cuối (hoàn tất thao tác hay không, va chạm).
+- Demo chỉ minh họa một kịch bản đơn lẻ, không thay thế số liệu chuẩn trong [`results/language_pixels_v2.md`](../results/language_pixels_v2.md); khả năng hiểu các cách diễn đạt đồng nghĩa đến từ bộ phân tích dựa trên luật (`word-canonical-v1`). Xem hướng dẫn chi tiết và giới hạn tại [`docs/demo-phase10.md`](../docs/demo-phase10.md).

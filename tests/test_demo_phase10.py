@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import ast
+import json
+from importlib import import_module
 from pathlib import Path
 
 import numpy as np
@@ -241,3 +244,42 @@ def test_show_parser_canonicalization_maps_paraphrases_and_rejects_oov():
     assert "word-canonical-v1" in text
     assert "change to the left lane" in text
     assert "OUT_OF_VOCAB" in text
+
+
+def test_phase10_notebook_has_clean_outputs_offscreen_driver_and_valid_imports():
+    notebooks_dir = Path(__file__).resolve().parents[1] / "notebooks"
+    notebook = json.loads((notebooks_dir / "demo_phase10_colab.ipynb").read_text(encoding="utf-8"))
+    assert notebook["nbformat"] == 4
+
+    code_cells = [cell for cell in notebook["cells"] if cell["cell_type"] == "code"]
+    markdown_cells = [cell for cell in notebook["cells"] if cell["cell_type"] == "markdown"]
+    assert len(code_cells) == 4
+    assert markdown_cells
+
+    for cell in code_cells:
+        assert cell["outputs"] == []
+        assert cell["execution_count"] is None
+
+    joined_code = "\n".join("".join(cell["source"]) for cell in code_cells)
+    joined_markdown = "\n".join("".join(cell["source"]) for cell in markdown_cells)
+    assert '"SDL_VIDEODRIVER": "offscreen"' in joined_code
+    assert "MyDrive/hwil-phase10-backup" in joined_code
+    assert "urlopen" not in joined_code
+    assert "results/language_pixels_v2.md" in joined_markdown
+    assert "bộ phân tích dựa trên luật" in joined_markdown
+
+    sources = ["".join(cell["source"]) for cell in code_cells]
+    sources.append((notebooks_dir / "demo_phase10.py").read_text(encoding="utf-8"))
+    for source in sources:
+        for statement in ast.walk(ast.parse(source)):
+            if isinstance(statement, ast.Import):
+                for name in statement.names:
+                    if name.name == "hwil" or name.name.startswith("hwil."):
+                        import_module(name.name)
+            elif isinstance(statement, ast.ImportFrom):
+                module = statement.module or ""
+                if module != "hwil" and not module.startswith("hwil."):
+                    continue
+                loaded = import_module(module)
+                for name in statement.names:
+                    assert hasattr(loaded, name.name), f"{module}.{name.name} does not exist"

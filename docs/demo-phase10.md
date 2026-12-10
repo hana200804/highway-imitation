@@ -1,0 +1,68 @@
+# Demo Phase 10 trên Google Colab (EXP-24)
+
+Notebook [`notebooks/demo_phase10_colab.ipynb`](../notebooks/demo_phase10_colab.ipynb) là biến thể Phase 10 của demo Colab, chạy bên cạnh bản phát hành v1.0 dùng trạng thái kinematics trong [`notebooks/demo_colab.ipynb`](../notebooks/demo_colab.ipynb). Notebook tải checkpoint **EXP-24** (Pixel CNN nhận 5 khung ảnh xám `160×64`, tốc độ ego và chỉ dẫn chuẩn hóa) từ Google Drive của người vận hành, rồi chạy **cùng một kịch bản (`SCENARIO_SEED`) hai lần** trên CPU của Colab: một lần với **lệnh đúng** (`mode="correct"`) và một lần với **lệnh rỗng** (`mode="empty"`).
+
+> **Lưu ý trung thực về phạm vi:** Demo này chỉ chạy **một kịch bản đơn lẻ** để minh họa hành vi closed-loop, không phải phép đo định lượng. Toàn bộ số liệu đánh giá chính thức (open-loop qua 3 seed và closed-loop 400 episode kèm kiểm định McNemar) nằm tại [`results/language_pixels_v2.md`](../results/language_pixels_v2.md). Khả năng xử lý các cách diễn đạt tiếng Anh khác nhau đến từ **bộ phân tích dựa trên luật** (`word-canonical-v1`), không phải tổng quát hóa ngôn ngữ tự do của mạng nơ-ron.
+
+## Chuẩn bị trước khi chạy
+
+1. Chọn runtime **CPU** trong Google Colab (không cần GPU; PyTorch bản CPU chạy một cặp episode 6 giây trong vài giây sau khi cài môi trường).
+2. Có sẵn tệp checkpoint EXP-24 hợp lệ (commit `6c891f4`, tokenizer `word-canonical-v1`) trong bản sao Google Drive của bạn dưới thư mục mặc định:
+   ```text
+   /content/drive/MyDrive/hwil-phase10-backup/hwil-phase10/runs/phase10-language-v2-canonical/pixels_speed_language_v2-pixels/seed0/best.pt
+   ```
+3. **Không tải checkpoint từ URL ngoài:** Notebook và script `notebooks/demo_phase10.py` chỉ chấp nhận đường dẫn cục bộ hoặc đường dẫn trên Google Drive đã gắn và sẽ báo lỗi nếu nhận chuỗi URL (`http://`, `https://`, ...).
+4. **Không cần khôi phục bộ dữ liệu `v2-pixels`:** Thống kê chuẩn hóa (`normalization_stats`), `tokenizer` và cấu hình `InstructionValidator` đều được lưu sẵn trong tệp `best.pt`.
+
+## Cách chạy trên Google Colab
+
+Mở [`notebooks/demo_phase10_colab.ipynb`](../notebooks/demo_phase10_colab.ipynb) trên Colab CPU và chạy tuần tự 4 ô mã từ trên xuống:
+
+1. **Ô 1 — Cấu hình (`config`):**
+   - Kiểm tra `PINNED_COMMIT` (commit cố định của mã nguồn).
+   - Chỉnh `DRIVE_BACKUP_ROOT` và `CHECKPOINT_REL_PATH` nếu bạn lưu checkpoint EXP-24 ở nhánh con khác dưới `MyDrive/hwil-phase10-backup` (ví dụ đổi `seed0/best.pt` sang `seed1/best.pt` hoặc `seed2/best.pt`).
+   - Chọn `SCENARIO_SEED` (mặc định `100001`, thuộc dải đánh giá `100000–100099`, ưu tiên `LANE_LEFT`). Có thể đặt `INSTRUCTION_OVERRIDE` (mặc định `None` để giữ đúng quy tắc chọn câu lệnh khả thi từ tập giữ lại của benchmark).
+2. **Ô 2 — Gắn Google Drive và xác nhận checkpoint (`mount-drive`):**
+   - Gắn Google Drive vào `/content/drive` qua `google.colab.drive.mount`.
+   - Kiểm tra tệp `best.pt` tồn tại, từ chối mọi URL tải ngoài và in dung lượng tệp.
+3. **Ô 3 — Clone commit cố định và cài môi trường (`setup`):**
+   - Clone repo và `git checkout --detach` đúng `PINNED_COMMIT`.
+   - Cài `uv==0.13.7`, tạo môi trường Python 3.12 và cài `-r requirements.txt -e .` theo đúng quy trình trong [`docs/colab-phase10.md`](colab-phase10.md).
+   - Đặt `SDL_VIDEODRIVER=offscreen`, `MPLBACKEND=Agg` và 1 luồng CPU (`OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1`), sau đó xác nhận `pygame.display.get_driver() == "offscreen"` và PyTorch bản CPU.
+4. **Ô 4 — Chạy đối chiếu và hiển thị đầu ra (`run-demo`):**
+   - Gọi `notebooks/demo_phase10.py`, tái sử dụng trực tiếp `hwil.eval.evaluate_episode` (cùng `StepObserver`/`StepTelemetry`), `InstructionRollout`, `TracingInstructionSource` và `hwil.replay_plot.save_gif` để chạy cùng `SCENARIO_SEED` ở hai chế độ `correct` và `empty`.
+   - Hiển thị inline ảnh động phát lại và biểu đồ chẩn đoán song song, cùng tổng thời gian chạy.
+
+### Chạy lại cục bộ (tùy chọn)
+
+Nếu đã có checkout cục bộ và tệp `best.pt` trên máy (Linux hoặc Windows đã cài `.venv`), có thể gọi thẳng script bằng Python trong `.venv`:
+
+```bash
+SDL_VIDEODRIVER=offscreen MPLBACKEND=Agg \
+  .venv/bin/python notebooks/demo_phase10.py \
+  --checkpoint /path/to/best.pt \
+  --seed 100001 \
+  --out-dir /tmp/hwil-phase10-demo
+```
+
+## Demo hiển thị những gì
+
+Mọi đầu ra đều đặt **lệnh đúng** (cột trái) cạnh **lệnh rỗng** (cột phải) trên cùng seed môi trường:
+
+| Đầu ra | Tệp / Vị trí | Nội dung |
+|---|---|---|
+| Thông tin checkpoint và parser | Đầu ra văn bản ô 4 | SHA-256 tệp `best.pt`, `training_seed`, `best_epoch`, phiên bản tokenizer (`word-canonical-v1`), ví dụ ánh xạ paraphrase qua luật và từ chối câu ngoài từ vựng (`"Teleport now"` → `OUT_OF_VOCAB`). |
+| GIF phát lại song song | `side_by_side_replay.gif` | Góc nhìn từ trên xuống đồng bộ ở 5 Hz: làn đường `L0–L3`, xe lân cận, xe chủ (xanh dương khi `OK`, vàng cam khi `FALLBACK`, đỏ khi va chạm), waypoint dự đoán chiếu ra hệ tọa độ đường, nhãn `SafetyLayer` và kết quả cuối. |
+| Biểu đồ chẩn đoán song song | `side_by_side_diagnostics.png` | 3 hàng × 2 cột: (1) waypoint dự đoán trong hệ tọa độ ego (`+x` tiến, `+y` sang phải) tại bước phát lệnh và một bước giữa cửa sổ phản hồi; (2) lý do fallback của `SafetyLayer` ở từng bước `1..30`; (3) quỹ đạo tọa độ ngang/làn và tốc độ ego kèm kết quả cuối. |
+| Bảng kết quả cuối và bảng từng bước | Đầu ra văn bản ô 4 + `summary.json` | Lệnh yêu cầu, đầu vào chuẩn hóa gửi tới mô hình, hoàn tất thao tác (`followed`), va chạm (`crashed`), số lần đổi làn, bước ngoài đường, quãng đường, tốc độ cuối và số lần fallback theo từng mã lý do `SafetyLayer` ở mỗi bước. |
+
+## Giới hạn cần nắm rõ
+
+1. **Một kịch bản đơn lẻ không thay thế số liệu benchmark:** Một seed chạy đẹp (hoặc chạy lỗi) không đại diện cho hiệu năng toàn cục. Số liệu chuẩn trên 100 kịch bản ghép cặp mật độ `normal` với `seed 0` được ghi đầy đủ trong [`results/language_pixels_v2.md`](../results/language_pixels_v2.md): lệnh đúng hoàn tất **32/80 thao tác (40,00%)**, so với **21/80 (26,25%)** với lệnh rỗng (`p = 0,0009765625`, McNemar hai phía) và **19/80 (23,75%)** với lệnh ngẫu nhiên (`p = 0,000244140625`).
+2. **Sự chênh lệch giữa các lớp thao tác và giữa các seed huấn luyện:**
+   - Với `seed 0`, `LANE_LEFT` đạt 12/15 (80%) so với 1/15 (6,67%) của lệnh rỗng — đây là lý do seed mặc định `100001` minh họa sự khác biệt rõ nhất.
+   - `SLOW_DOWN` đạt 20/20 ở cả lệnh đúng lẫn lệnh rỗng vì tốc độ khởi đầu 25 m/s cao hơn tốc độ trung bình tập train và các bước phanh dự phòng `-2 m/s²` đều kéo tốc độ giảm quá ngưỡng `1 m/s`.
+   - `LANE_RIGHT` đạt **0/20** trên `seed 0` (nhưng đạt 9/20 trên `seed 1` và 18/20 trên `seed 2`), còn `SPEED_UP` đạt **0/25** trên cả ba seed (`0/75`). Xem phân tích từng bước tại [`docs/exp24-maneuver-diagnostics.md`](exp24-maneuver-diagnostics.md) và thử nghiệm tăng trọng số lấy mẫu tại [`docs/maneuver-ablation.md`](maneuver-ablation.md).
+3. **Tổng quát hóa cách diễn đạt nằm ở bộ phân tích dựa trên luật:** `WordTokenizer` (`word-canonical-v1`) dùng tập luật regex cố định trong `src/hwil/language.py` để quy các câu lệnh hợp lệ về một câu đại diện duy nhất lấy từ tập train trước khi mã hóa thành token ID. Mạng CNN chỉ học điều khiển theo 5 lớp lệnh chuẩn hóa (cộng trạng thái rỗng từ `instruction_dropout = 0,1`), không xử lý câu lệnh tự do ngoài luật.
+4. **Can thiệp thường xuyên của `SafetyLayer`:** Trong lượt đo chính thức EXP-24, `SafetyLayer` từ chối 559/2.394 dự đoán của lệnh đúng và 452/2.398 dự đoán của lệnh rỗng (toàn bộ là `INFEASIBLE_ACCEL`). Demo hiển thị trực tiếp các bước fallback này thay vì ẩn đi.
+5. **Phạm vi mô phỏng:** Hệ thống vận hành trên ảnh xám tổng hợp `160×64` của `highway-env` và dữ liệu chuyên gia IDM/MOBIL, không phải hệ VLA dùng camera hay cảm biến xe thật.
