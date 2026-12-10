@@ -17,6 +17,8 @@ from hwil.language import (
     NeighborState,
     Reason,
     Scene,
+    ValidatorConfig,
+    WordTokenizer,
     sample_paraphrase,
 )
 from hwil.language_dataset import encode_text
@@ -25,8 +27,13 @@ from hwil.language_dataset import encode_text
 class BenchmarkInstructionValidator(InstructionValidator):
     """Use the known evaluation label for scene eligibility and outcome scoring."""
 
-    def __init__(self, *args, paraphrases: Mapping[Instruction, Sequence[str]], **kwargs) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        tokenizer: WordTokenizer,
+        config: ValidatorConfig,
+        paraphrases: Mapping[Instruction, Sequence[str]],
+    ) -> None:
+        super().__init__(tokenizer, config)
         self.labels = {text: label for label, phrases in paraphrases.items() for text in phrases}
         if len(self.labels) != sum(map(len, paraphrases.values())):
             raise ValueError("Benchmark paraphrases must be unique")

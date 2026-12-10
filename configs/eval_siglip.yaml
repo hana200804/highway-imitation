@@ -1,0 +1,5 @@
+extends: eval_language_pixels_v2.yaml
+vision_test_ade_max_m: 0.14160644024513125
+text_mcnemar_alpha: 0.05
+pretrained_device: cuda
+open_loop_device: cuda

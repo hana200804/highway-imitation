@@ -58,6 +58,7 @@ def score_language_split(
     split: str,
     mode: str,
     seed: int,
+    device: str = "cpu",
 ) -> dict[str, dict[str, float | int]]:
     """Score errors in metres and group by the original label across all modes."""
     dataset = loader.dataset
@@ -70,7 +71,14 @@ def score_language_split(
     sums = torch.zeros(len(INSTRUCTIONS), 2, dtype=torch.float64)
     for batch in loader:
         label = batch["instr_class"]
-        pred = normalizer.denormalize_target(model(inputs.apply(batch, mode)))
+        model_inputs = inputs.apply(batch, mode)
+        if device != "cpu":
+            model_inputs = {
+                key: value.to(device)
+                for key, value in model_inputs.items()
+                if isinstance(value, Tensor)
+            }
+        pred = normalizer.denormalize_target(model(model_inputs).cpu())
         target = normalizer.denormalize_target(batch["target"])
         errors = torch.linalg.vector_norm(pred - target, dim=-1)
         counts += torch.bincount(label, minlength=len(INSTRUCTIONS))
