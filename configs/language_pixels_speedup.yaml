@@ -1,0 +1,2 @@
+extends: language_pixels_v2.yaml
+dataset_config: dataset_pixels_speedup.yaml
