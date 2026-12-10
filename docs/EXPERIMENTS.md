@@ -374,3 +374,15 @@ Bốn GIF có tổng dung lượng 1.153.068 byte. Trong lượt xuất trên Wi
 | **Lệnh chạy** | [Quy trình tái lập](maneuver-ablation.md#các-lệnh-powershell-đã-chạy) |
 | **Kết quả** | Matched và targeted cùng đạt 28/60 lượt sang phải và 0/75 lượt tăng tốc. Targeted thắng 5 cặp và thua 5 cặp ở sang phải. Va chạm là 25/300 với targeted và 21/300 với matched. [Bảng theo seed và lớp](../results/maneuver_ablation_v1.csv) |
 | **Kết luận** | Phép thử chưa cho thấy lợi ích của tăng trọng số. Toàn bộ 1.960 cửa sổ train tăng tốc bắt đầu ở tốc độ không quá 22,78 m/s, còn bài đo phát lệnh ở 25 m/s. |
+
+### EXP-27 — Tăng tầm nhìn trước của Pure Pursuit khi đổi làn
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-10 |
+| **Giả thuyết** | Tăng tầm nhìn trước giúp Pure Pursuit bám phần lệch ngang của chuỗi waypoint và hoàn tất nhiều lượt đổi làn hơn. |
+| **Config** | Ba checkpoint EXP-24, mật độ `normal`. Sàng lọc 0,5, 0,7 và 0,9 s trên seed môi trường `200000–200099`. So sánh 0,9 s với mặc định 0,5 s trên `100000–100099`. |
+| **Dữ liệu** | `v2-pixels`, checkpoint seed 0–2. Toàn bộ phép đo chạy trên Colab CPU ở `23bc55f`. |
+| **Lệnh chạy** | [Quy trình tái lập](lane-lookahead.md#tái-lập-trên-colab) |
+| **Kết quả** | Hoàn tất đổi làn tăng từ 39/105 lên 90/105, với 56 cặp chỉ hoàn tất ở 0,9 s và 5 cặp chỉ hoàn tất ở mặc định (McNemar p = 5,645556938604912 × 10⁻¹²). Sang trái 12/45 → 43/45, sang phải 27/60 → 47/60. Tổng va chạm 23/300 → 24/300, fallback 2.173/7.224 → 2.711/7.124 lượt kiểm tra. Thời gian 1.017 s. [Tập chọn](../results/lane_lookahead_selection_v1.csv) · [Tập xác nhận](../results/lane_lookahead_test_v1.csv) |
+| **Kết luận** | 0,9 s cải thiện hoàn tất đổi làn khi gộp seed. Tổng số va chạm và số bước fallback tăng, còn quãng đường trung bình giảm từ 134,75 xuống 132,07 m. |
