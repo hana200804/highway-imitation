@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,11 +15,12 @@ from highway_env.envs.common.action import ContinuousAction
 
 from hwil.config import load_config, load_inherited_config
 from hwil.controller import PurePursuitController
-from hwil.dataset import Normalizer
+from hwil.dataset import Normalizer, compute_file_sha256
 from hwil.eval import StepTelemetry, evaluate_episode, load_eval_config
 from hwil.language import EgoState, Instruction, InstructionValidator, Scene, WordTokenizer
 from hwil.language_eval import InstructionRollout
 from hwil.maneuver_diagnostics import (
+    EpisodeDiagnostic,
     TracingInstructionSource,
     analyze_waypoints,
     capture_t6_pixel_history,
@@ -27,6 +29,7 @@ from hwil.maneuver_diagnostics import (
 )
 from hwil.models import build_model
 from hwil.safety import SafetyConfig
+from scripts import diagnose_exp24_maneuvers as diagnose
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 TIMING_KEYS = {"mean_inference_ms", "mean_obs_age_ms"}
@@ -252,6 +255,104 @@ def test_capture_t6_uses_physical_idle_and_stops_on_episode_end(monkeypatch, end
         assert lane == 2
         assert len(actions) == 5
     np.testing.assert_array_equal(actions, [[-0.5, 0.0]] * len(actions))
+
+
+@pytest.mark.parametrize(
+    "mismatch", [None, "split SHA-256", "observation shape", "observation stack"]
+)
+def test_diagnostic_cli_validates_checkpoints_and_records_provenance(
+    tmp_path, monkeypatch, mismatch
+):
+    dataset = tmp_path / "dataset"
+    split = dataset / "splits" / "split.json"
+    split.parent.mkdir(parents=True)
+    split.write_text("{}", encoding="utf-8")
+    split_hash = compute_file_sha256(split)
+    language_runs = tmp_path / "language"
+    baseline_runs = tmp_path / "baseline"
+    for directory in (language_runs, baseline_runs):
+        path = directory / "seed0" / "best.pt"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(directory.name.encode())
+    output = tmp_path / "diagnostics"
+    git = {"commit": "abc123", "dirty": False}
+    monkeypatch.setattr(diagnose, "git_provenance", lambda repo: git)
+    monkeypatch.setattr(diagnose.torch, "set_num_threads", lambda _: None)
+
+    def load_checkpoint(path):
+        language = path.is_relative_to(language_runs)
+        return directory_models[language], {
+            "split_file_sha256": "different" if mismatch == "split SHA-256" else split_hash,
+            "normalization_stats": {
+                "split_file_sha256": split_hash,
+                "std_floor": 0.01,
+                "ego": {"mean": [0.0] * 6, "std": [1.0] * 6},
+                "nbr": {"mean": [0.0] * 6, "std": [1.0] * 6},
+                "target": {"mean": [0.0] * 2, "std": [1.0] * 2},
+            },
+            "run_config": {
+                "env": {
+                    "config": {
+                        "observation": {
+                            "observation_shape": [64, 160]
+                            if mismatch == "observation shape"
+                            else [160, 64],
+                            "stack_size": 4 if mismatch == "observation stack" else 5,
+                        }
+                    }
+                }
+            },
+            "model_config": {"model": {"language": language}},
+            "tokenizer": {} if language else None,
+        }
+
+    directory_models = {True: object(), False: object()}
+    monkeypatch.setattr(diagnose, "load_checkpoint", load_checkpoint)
+    monkeypatch.setattr(diagnose.pygame.display, "init", lambda: None)
+    monkeypatch.setattr(diagnose.pygame.display, "get_driver", lambda: "test-display")
+    monkeypatch.setattr(diagnose, "summarize_episodes_csv", lambda path: [])
+    monkeypatch.setattr(diagnose, "summarize_train_split_geometry", lambda path: {})
+
+    def trace(config, checkpoint, model, normalizer, *, training_seed, env_seed, mode):
+        assert model is directory_models[False]
+        assert checkpoint["tokenizer"] == {}
+        return EpisodeDiagnostic(training_seed, env_seed, mode, {}, {}, [{"step": 1}])
+
+    monkeypatch.setattr(diagnose, "trace_language_episode", trace)
+    argv = [
+        "--eval-config",
+        str(CONFIGS / "eval_language_pixels_v2.yaml"),
+        "--runs-dir",
+        str(language_runs),
+        "--no-language-runs-dir",
+        str(baseline_runs),
+        "--episodes-csv",
+        str(tmp_path / "episodes.csv"),
+        "--dataset-dir",
+        str(dataset),
+        "--trace-cases",
+        "0:100002:no_language",
+        "--probe-seeds",
+        "--out-dir",
+        str(output),
+    ]
+    if mismatch:
+        with pytest.raises(ValueError, match=mismatch.replace("stack", "shape")):
+            diagnose.main(argv)
+        assert not output.exists()
+        return
+
+    diagnose.main(argv)
+    summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
+    assert summary["git"] == git
+    assert summary["display_driver"] == "test-display"
+    assert summary["split_sha256"] == split_hash
+    assert summary["config"]["controller"]
+    assert summary["checkpoint_sha256"] == {
+        "language": {"0": compute_file_sha256(language_runs / "seed0" / "best.pt")},
+        "no_language": {"0": compute_file_sha256(baseline_runs / "seed0" / "best.pt")},
+    }
+    assert summary["wall_clock_seconds"] >= 0
 
 
 def test_summarize_episodes_csv(tmp_path: Path):
