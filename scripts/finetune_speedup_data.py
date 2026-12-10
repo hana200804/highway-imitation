@@ -7,7 +7,6 @@ from time import perf_counter
 
 import numpy as np
 import torch
-from finetune_maneuver_ablation import load_training_subset
 from torch.optim import AdamW
 from torch.utils.data import ConcatDataset, DataLoader, Subset, WeightedRandomSampler
 
@@ -19,6 +18,11 @@ from hwil.seeding import set_seed
 from hwil.speedup_data import fixed_class_weights, speed_band
 from hwil.split import load_split, parse_episode_int_id
 from hwil.train import _train_epoch, load_checkpoint
+
+if __package__:
+    from .finetune_maneuver_ablation import load_training_subset
+else:
+    from finetune_maneuver_ablation import load_training_subset
 
 REPO = Path(__file__).resolve().parents[1]
 DATA_CONFIG = REPO / "configs" / "dataset_pixels_speedup.yaml"

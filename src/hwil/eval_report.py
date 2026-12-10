@@ -29,6 +29,8 @@ DISPLAY_NAMES = {
 
 def exact_mcnemar(wins: int, losses: int) -> float:
     """Return the two-sided exact McNemar p-value for the discordant pairs."""
+    if wins < 0 or losses < 0:
+        raise ValueError("McNemar counts must be nonnegative")
     discordant = wins + losses
     tail = sum(comb(discordant, k) for k in range(min(wins, losses) + 1))
     return min(1.0, 2 * tail / 2**discordant)
