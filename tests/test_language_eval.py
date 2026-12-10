@@ -10,6 +10,7 @@ from hwil.data import collect_episode, load_data_config
 from hwil.dataset import Normalizer, WindowDataset
 from hwil.eval import evaluate_episode
 from hwil.language import (
+    ABLATIONS,
     EgoState,
     Instruction,
     InstructionValidator,
@@ -20,6 +21,7 @@ from hwil.language import (
     WordTokenizer,
 )
 from hwil.language_eval import BenchmarkInstructionValidator, InstructionRollout
+from scripts import eval_language
 from scripts.eval_closed_loop import load_eval_config
 from scripts.eval_language import PROBES, prepare_probe
 
@@ -147,6 +149,38 @@ def test_frozen_rollout_uses_benchmark_label_and_raw_embedding(monkeypatch):
     assert set(batch) == {"instr_features"}
     torch.testing.assert_close(batch["instr_features"][0], expected)
     assert rollout.metrics()["requested_instruction"] == Instruction.LANE_LEFT
+
+
+@pytest.mark.parametrize("modes", [None, ("correct",), ("no_language", "random"), ()])
+def test_closed_loop_rows_runs_only_requested_modes(monkeypatch, modes):
+    config = load_config(CONFIGS / "eval_language.yaml")
+    config.update(load_eval_config(CONFIGS / "eval_closed_loop.yaml"))
+    config["closed_loop"]["checkpoint_seed"] = 2
+    language = load_config(CONFIGS / "language.yaml")
+    tokenizer = WordTokenizer.fit(language["paraphrases"]["train"], **language["tokenizer"])
+    checkpoint = {
+        "tokenizer": tokenizer.to_dict(),
+        "run_config": {"language": {"annotations": language}},
+    }
+    models = {"language": object(), "baseline": object()}
+    monkeypatch.setattr(eval_language, "load_pair", lambda *args: (models, checkpoint))
+    calls = []
+
+    def evaluate(config, seed, policy, *, instruction_source, prepare_env):
+        calls.append((seed, instruction_source.mode, policy[0]))
+        return {"followed": True}
+
+    monkeypatch.setattr(eval_language, "evaluate_episode", evaluate)
+    seeds = range(100000, 100002)
+    options = {} if modes is None else {"modes": modes}
+    rows = list(eval_language.closed_loop_rows({2: {}}, config, None, seeds, **options))
+    expected = [(seed, mode) for seed in seeds for mode in (ABLATIONS if modes is None else modes)]
+    assert [(row["seed"], row["mode"]) for row in rows] == expected
+    assert all(row["training_seed"] == 2 for row in rows)
+    assert calls == [
+        (seed, mode, models["baseline" if mode == "no_language" else "language"])
+        for seed, mode in expected
+    ]
 
 
 @pytest.fixture(scope="module")

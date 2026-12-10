@@ -1,0 +1,9 @@
+episode_count: 128
+subset_seed: 42
+batch_size: 64
+samples_per_epoch: 4096
+epochs: 2
+learning_rate: 0.0001
+target_labels: [LANE_RIGHT, SPEED_UP]
+target_multiplier: 4.0
+num_threads: 2

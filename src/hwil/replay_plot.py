@@ -1,10 +1,12 @@
 """Draw and encode top-down frames for diagnostics of the highway simulator."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import isfinite
 from pathlib import Path
 
 import numpy as np
+from highway_env.envs.common.abstract import AbstractEnv
+from highway_env.vehicle.kinematics import Vehicle
 from matplotlib import patches, transforms
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -34,6 +36,17 @@ class VehicleBox:
 
 
 @dataclass(frozen=True)
+class SceneFrame:
+    """Lightweight road snapshot with pre-step poses and post-step crash state."""
+
+    lane_centers_y: tuple[float, ...]
+    lane_width_m: float
+    ego: VehicleBox
+    post_ego: VehicleBox
+    neighbors: tuple[VehicleBox, ...]
+
+
+@dataclass(frozen=True)
 class FrameSnapshot:
     """Everything needed to draw one top-down diagnostic frame."""
 
@@ -50,11 +63,112 @@ class FrameSnapshot:
     post_off_road: bool
     neighbors: tuple[VehicleBox, ...]
     pred_waypoints_world: np.ndarray | None
-    expert_waypoints_world: np.ndarray
+    expert_waypoints_world: np.ndarray | None
     safety_accepted: bool | None
     safety_reason: str
     cmd_accel: float
     cmd_steer: float
+    extra_notes: tuple[str, ...] = ()
+
+
+def vehicle_box(vehicle: Vehicle, *, crashed: bool | None = None) -> VehicleBox:
+    """Build a VehicleBox from a HighwayEnv vehicle, with optional crashed override."""
+    return VehicleBox(
+        x=float(vehicle.position[0]),
+        y=float(vehicle.position[1]),
+        heading=float(vehicle.heading),
+        speed=float(vehicle.speed),
+        length=vehicle.LENGTH,
+        width=vehicle.WIDTH,
+        crashed=bool(vehicle.crashed if crashed is None else crashed),
+    )
+
+
+def road_geometry(env: AbstractEnv) -> tuple[tuple[float, ...], float]:
+    """Return (lane_centers_y, lane_width_m) for the ego's current road segment."""
+    lane_indices = env.road.network.all_side_lanes(env.vehicle.lane_index)
+    lanes = [env.road.network.get_lane(idx) for idx in lane_indices]
+    lane_centers = tuple(float(lane.start[1]) for lane in lanes)
+    lane_width = float(lanes[0].width) if lanes else 4.0
+    return lane_centers, lane_width
+
+
+def visible_neighbors(
+    pre_env: AbstractEnv,
+    post_env: AbstractEnv | None = None,
+) -> tuple[VehicleBox, ...]:
+    """Extract pre-step neighbor boxes in the render window with post-step crashed flags."""
+    pre_ego = pre_env.vehicle
+    x_min = float(pre_ego.position[0]) - WINDOW_BEHIND_M - Vehicle.LENGTH
+    x_max = float(pre_ego.position[0]) + WINDOW_AHEAD_M + Vehicle.LENGTH
+    if post_env is None:
+        return tuple(
+            vehicle_box(other)
+            for other in pre_env.road.vehicles
+            if other is not pre_ego and x_min <= float(other.position[0]) <= x_max
+        )
+    # The highway road keeps the same vehicles in order throughout a policy step.
+    return tuple(
+        vehicle_box(before, crashed=after.crashed)
+        for before, after in zip(pre_env.road.vehicles, post_env.road.vehicles, strict=True)
+        if before is not pre_ego and x_min <= float(before.position[0]) <= x_max
+    )
+
+
+class SceneRecorder:
+    """Read-only RolloutHook capturing pre-step poses and post-step crash state without deepcopy."""
+
+    def __init__(self) -> None:
+        self.frames: list[SceneFrame] = []
+        self._env: AbstractEnv | None = None
+        self._pending: (
+            tuple[tuple[float, ...], float, VehicleBox, list[tuple[Vehicle, VehicleBox]]] | None
+        ) = None
+
+    def start(self, env: AbstractEnv, seed: int) -> None:
+        del seed
+        self.frames.clear()
+        self._env = env
+        self._pending = None
+
+    def action(self, env: AbstractEnv, action: np.ndarray) -> np.ndarray:
+        self.finalize_step()
+        self._env = env
+        lane_centers, lane_width = road_geometry(env)
+        ego = env.vehicle
+        pre_ego = vehicle_box(ego)
+        x_min = pre_ego.x - WINDOW_BEHIND_M - Vehicle.LENGTH
+        x_max = pre_ego.x + WINDOW_AHEAD_M + Vehicle.LENGTH
+        pending_neighbors = [
+            (other, vehicle_box(other))
+            for other in env.road.vehicles
+            if other is not ego and x_min <= float(other.position[0]) <= x_max
+        ]
+        self._pending = (lane_centers, lane_width, pre_ego, pending_neighbors)
+        return action
+
+    def finalize_step(self) -> SceneFrame | None:
+        """Record post-step ego pose and post-step crashed flags for the pending step."""
+        if self._pending is None or self._env is None:
+            return None
+        lane_centers, lane_width, pre_ego, pending_neighbors = self._pending
+        self._pending = None
+        neighbors = tuple(
+            replace(box, crashed=bool(other.crashed)) for other, box in pending_neighbors
+        )
+        frame = SceneFrame(
+            lane_centers_y=lane_centers,
+            lane_width_m=lane_width,
+            ego=pre_ego,
+            post_ego=vehicle_box(self._env.vehicle),
+            neighbors=neighbors,
+        )
+        self.frames.append(frame)
+        return frame
+
+    def finish(self, *, terminated: bool, truncated: bool) -> None:
+        del terminated, truncated
+        self.finalize_step()
 
 
 def _draw_vehicle(
@@ -209,17 +323,18 @@ def render_snapshot_rgb(snap: FrameSnapshot) -> np.ndarray:
     _draw_vehicle(ax, snap.ego, facecolor=ego_fill, edgecolor=ego_edge, zorder=5)
 
     ego_xy = np.array([[snap.ego.x, snap.ego.y]], dtype=np.float64)
-    exp_curve = np.vstack([ego_xy, snap.expert_waypoints_world])
-    ax.plot(
-        exp_curve[:, 0],
-        exp_curve[:, 1],
-        "--s",
-        color="#15803d",
-        markersize=3.6,
-        linewidth=1.7,
-        zorder=6,
-        label="Expert waypoints (IDM/MOBIL)",
-    )
+    if snap.expert_waypoints_world is not None:
+        exp_curve = np.vstack([ego_xy, snap.expert_waypoints_world])
+        ax.plot(
+            exp_curve[:, 0],
+            exp_curve[:, 1],
+            "--s",
+            color="#15803d",
+            markersize=3.6,
+            linewidth=1.7,
+            zorder=6,
+            label="Expert waypoints (IDM/MOBIL)",
+        )
 
     if snap.pred_waypoints_world is not None:
         pred_curve = np.vstack([ego_xy, snap.pred_waypoints_world])
@@ -251,7 +366,8 @@ def render_snapshot_rgb(snap: FrameSnapshot) -> np.ndarray:
     ax.set_xlabel("World x [m]  (ego-centred 80 m × 20 m window)", fontsize=8.0, labelpad=2.0)
     ax.set_ylabel("y [m]", fontsize=8.0, labelpad=2.0)
     ax.tick_params(labelsize=7.5)
-    ax.legend(loc="lower right", fontsize=7.5, framealpha=0.9, ncol=2)
+    if snap.expert_waypoints_world is not None or snap.pred_waypoints_world is not None:
+        ax.legend(loc="lower right", fontsize=7.5, framealpha=0.9, ncol=2)
 
     # Keep decision and outcome in separate places so long rejection reasons fit.
     if snap.safety_reason == "EXPERT":
@@ -272,6 +388,7 @@ def render_snapshot_rgb(snap: FrameSnapshot) -> np.ndarray:
         notes.append("OFF-ROAD")
     elif snap.post_ego.speed < 0.1:
         notes.append("STANDSTILL (<0.1 m/s)")
+    notes.extend(snap.extra_notes)
 
     header_line1 = (
         f"{snap.policy_label}  |  density: {snap.density}  |  env seed: {snap.env_seed}  |  "

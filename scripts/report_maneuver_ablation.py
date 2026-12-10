@@ -2,11 +2,16 @@
 
 import argparse
 import csv
+import json
 from pathlib import Path
 from statistics import mean
+from time import perf_counter
 
+from hwil.config import git_provenance
+from hwil.eval_report import match_cases
 from hwil.language import Instruction
 
+REPO = Path(__file__).resolve().parents[1]
 ARMS = ("baseline", "matched", "targeted")
 
 
@@ -19,15 +24,6 @@ def read_episodes(directory: Path, seed: int) -> dict[int, dict[str, str]]:
     if any(row["mode"] != "correct" or int(row["training_seed"]) != seed for row in rows):
         raise ValueError(f"Expected correct-instruction episodes for training seed {seed}")
     return episodes
-
-
-def match_cases(reference: dict[int, dict], candidate: dict[int, dict]) -> None:
-    if reference.keys() != candidate.keys():
-        raise ValueError("Compared arms must use the same environment seeds")
-    fields = ("training_seed", "instruction_text", "requested_instruction", "instruction_accepted")
-    for seed, row in reference.items():
-        if any(row[field] != candidate[seed][field] for field in fields):
-            raise ValueError(f"Compared arms use different requests on environment seed {seed}")
 
 
 def summarize(episodes: list[dict], matched: list[dict]) -> dict:
@@ -58,6 +54,11 @@ def main() -> None:
     parser.add_argument("--eval-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    started = perf_counter()
+    git = git_provenance(REPO)
+    metadata_path = args.output.with_name(f"{args.output.name}.meta.json")
+    if metadata_path.exists():
+        raise FileExistsError(metadata_path)
     results = []
     for seed in range(3):
         arms = {arm: read_episodes(args.eval_dir / arm / f"seed{seed}", seed) for arm in ARMS}
@@ -81,6 +82,14 @@ def main() -> None:
         writer = csv.DictWriter(stream, list(results[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(results)
+    with metadata_path.open("x", encoding="utf-8") as stream:
+        json.dump(
+            {"git": git, "wall_clock_seconds": perf_counter() - started},
+            stream,
+            indent=2,
+            allow_nan=False,
+        )
+        stream.write("\n")
 
 
 if __name__ == "__main__":

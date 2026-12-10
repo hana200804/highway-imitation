@@ -11,19 +11,18 @@ import numpy as np
 import torch
 from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.vehicle.behavior import IDMVehicle
-from highway_env.vehicle.kinematics import Vehicle
 
 from hwil.config import Config, resolve_data_root
 from hwil.data import install_idm_ego
 from hwil.dataset import Normalizer
 from hwil.eval import StepTrace, evaluate_episode, load_eval_config
 from hwil.replay_plot import (
-    WINDOW_AHEAD_M,
-    WINDOW_BEHIND_M,
     FrameSnapshot,
-    VehicleBox,
     render_snapshot_rgb,
+    road_geometry,
     save_gif,
+    vehicle_box,
+    visible_neighbors,
 )
 from hwil.safety import SafetyReason
 from hwil.train import load_checkpoint
@@ -68,18 +67,6 @@ def counterfactual_expert_waypoints(env: AbstractEnv, prediction_steps: int) -> 
     return future
 
 
-def _vehicle_box(vehicle: Vehicle, *, crashed: bool | None = None) -> VehicleBox:
-    return VehicleBox(
-        x=float(vehicle.position[0]),
-        y=float(vehicle.position[1]),
-        heading=float(vehicle.heading),
-        speed=float(vehicle.speed),
-        length=vehicle.LENGTH,
-        width=vehicle.WIDTH,
-        crashed=vehicle.crashed if crashed is None else crashed,
-    )
-
-
 def _extract_snapshot(
     trace: StepTrace,
     *,
@@ -92,21 +79,8 @@ def _extract_snapshot(
 ) -> FrameSnapshot:
     pre_ego = trace.pre_env.vehicle
     post_ego = trace.post_env.vehicle
-    lane_indices = trace.pre_env.road.network.all_side_lanes(pre_ego.lane_index)
-    lanes = [trace.pre_env.road.network.get_lane(idx) for idx in lane_indices]
-    lane_centers = tuple(float(lane.start[1]) for lane in lanes)
-    lane_width = float(lanes[0].width) if lanes else 4.0
-
-    x_min = pre_ego.position[0] - WINDOW_BEHIND_M - Vehicle.LENGTH
-    x_max = pre_ego.position[0] + WINDOW_AHEAD_M + Vehicle.LENGTH
-    # The highway road keeps the same vehicles in order throughout a policy step.
-    neighbors = tuple(
-        _vehicle_box(before, crashed=after.crashed)
-        for before, after in zip(
-            trace.pre_env.road.vehicles, trace.post_env.road.vehicles, strict=True
-        )
-        if before is not pre_ego and x_min <= before.position[0] <= x_max
-    )
+    lane_centers, lane_width = road_geometry(trace.pre_env)
+    neighbors = visible_neighbors(trace.pre_env, trace.post_env)
     pred_world = (
         ego_to_world(trace.waypoints, pre_ego.position, pre_ego.heading)
         if trace.waypoints is not None
@@ -122,8 +96,8 @@ def _extract_snapshot(
         env_seed=env_seed,
         lane_centers_y=lane_centers,
         lane_width_m=lane_width,
-        ego=_vehicle_box(pre_ego),
-        post_ego=_vehicle_box(post_ego),
+        ego=vehicle_box(pre_ego),
+        post_ego=vehicle_box(post_ego),
         post_off_road=trace.recorded.off_road,
         neighbors=neighbors,
         pred_waypoints_world=pred_world,

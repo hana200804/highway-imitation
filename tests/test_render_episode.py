@@ -1,6 +1,7 @@
 """Tests for the evaluation step callback hook and top-down episode GIF renderer."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -12,7 +13,13 @@ from hwil.data import collect_episode, load_data_config
 from hwil.dataset import Normalizer, WindowDataset
 from hwil.eval import StepTrace, evaluate_episode, load_eval_config
 from hwil.models import build_model
-from hwil.replay_plot import FRAME_HEIGHT_PX, FRAME_WIDTH_PX
+from hwil.replay_plot import (
+    FRAME_HEIGHT_PX,
+    FRAME_WIDTH_PX,
+    FrameSnapshot,
+    SceneRecorder,
+    render_snapshot_rgb,
+)
 from scripts.render_episode import counterfactual_expert_waypoints, main
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
@@ -155,3 +162,77 @@ def test_renderer_produces_n_frames_of_expected_size_for_three_step_smoke(
             assert img.size == (FRAME_WIDTH_PX, FRAME_HEIGHT_PX)
             rgb = img.convert("RGB")
             assert len(rgb.getcolors(FRAME_WIDTH_PX * FRAME_HEIGHT_PX)) > 5
+
+
+def test_scene_recorder_captures_post_step_neighbor_crash_and_renders_without_expert():
+    def _vehicle(x: float, y: float, speed: float, *, crashed: bool = False) -> SimpleNamespace:
+        return SimpleNamespace(
+            position=np.array([x, y], dtype=np.float64),
+            heading=0.0,
+            speed=speed,
+            LENGTH=5.0,
+            WIDTH=2.0,
+            crashed=crashed,
+            lane_index=("a", "b", int(round(y / 4.0))),
+        )
+
+    ego = _vehicle(50.0, 4.0, 25.0)
+    hit_neighbor = _vehicle(56.0, 4.0, 20.0)
+    far_neighbor = _vehicle(200.0, 8.0, 22.0)
+    lanes = {("a", "b", i): SimpleNamespace(start=(0.0, i * 4.0), width=4.0) for i in range(4)}
+    network = SimpleNamespace(
+        all_side_lanes=lambda _idx: list(lanes),
+        get_lane=lambda idx: lanes[idx],
+    )
+    env = SimpleNamespace(
+        vehicle=ego,
+        road=SimpleNamespace(network=network, vehicles=[ego, hit_neighbor, far_neighbor]),
+    )
+
+    recorder = SceneRecorder()
+    recorder.start(env, seed=100001)
+    action = np.array([0.0, 0.0], dtype=np.float32)
+    returned = recorder.action(env, action)
+    assert returned is action
+
+    # Simulate a collision occurring during env.step(): both ego and neighbor become crashed.
+    ego.position = np.array([54.5, 4.0], dtype=np.float64)
+    ego.crashed = True
+    hit_neighbor.position = np.array([59.0, 4.0], dtype=np.float64)
+    hit_neighbor.crashed = True
+    recorder.finish(terminated=True, truncated=False)
+
+    assert len(recorder.frames) == 1
+    frame = recorder.frames[0]
+    assert frame.ego.x == pytest.approx(50.0)
+    assert frame.ego.crashed is False
+    assert frame.post_ego.x == pytest.approx(54.5)
+    assert frame.post_ego.crashed is True
+    assert len(frame.neighbors) == 1
+    assert frame.neighbors[0].x == pytest.approx(56.0)
+    assert frame.neighbors[0].crashed is True
+
+    snap = FrameSnapshot(
+        step=6,
+        horizon=30,
+        time_s=1.2,
+        policy_label="Correct | change to the left lane",
+        density="normal",
+        env_seed=100001,
+        lane_centers_y=frame.lane_centers_y,
+        lane_width_m=frame.lane_width_m,
+        ego=frame.ego,
+        post_ego=frame.post_ego,
+        post_off_road=False,
+        neighbors=frame.neighbors,
+        pred_waypoints_world=None,
+        expert_waypoints_world=None,
+        safety_accepted=None,
+        safety_reason="WARMUP",
+        cmd_accel=0.0,
+        cmd_steer=0.0,
+        extra_notes=("NOT FOLLOWED",),
+    )
+    rgb = render_snapshot_rgb(snap)
+    assert rgb.shape == (FRAME_HEIGHT_PX, FRAME_WIDTH_PX, 3)
+    assert rgb.dtype == np.uint8
