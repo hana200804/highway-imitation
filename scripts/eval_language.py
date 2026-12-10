@@ -142,7 +142,13 @@ def prepare_probe(env: AbstractEnv, reason: Reason, gap: float) -> None:
 
 
 def closed_loop_rows(
-    paths: dict, config: Config, normalizer: Normalizer, seeds: range, *, probes: bool = False
+    paths: dict,
+    config: Config,
+    normalizer: Normalizer,
+    seeds: range,
+    *,
+    probes: bool = False,
+    modes: Sequence[str] = ABLATIONS,
 ) -> Iterator[Config]:
     closed = config["closed_loop"]
     checkpoint_seed = closed["checkpoint_seed"]
@@ -160,7 +166,7 @@ def closed_loop_rows(
     cases = (
         ((seeds.start, "correct", reason) for reason in PROBES)
         if probes
-        else ((seed, mode, None) for seed in seeds for mode in ABLATIONS)
+        else ((seed, mode, None) for seed in seeds for mode in modes)
     )
     for index, (seed, mode, reason) in enumerate(cases, start=1):
         validator = InstructionValidator(tokenizer, validator_config)
