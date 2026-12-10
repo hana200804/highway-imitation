@@ -36,9 +36,13 @@ phía cho p < 0,05 trên các cặp tăng tốc cộng gộp. Báo va chạm ri�
 
 ## Dữ liệu và kết quả
 
+Với `SPEED_UP`, arm B hoàn tất lần lượt **0/25, 0/25 và 17/25** ở seed 0, 1
+và 2. Arm A hoàn tất 0/25 ở từng seed. Va chạm trong nhóm tăng tốc là 7/75
+ở cả hai arm.
+
 Giữ 116/800 episode. 684 episode không có cửa sổ tăng tốc thỏa dải tốc độ.
 Train, val và test lần lượt có 81, 18 và 17 episode, với 303, 56 và 54 cửa
-sổ đạt điều kiện. Tốc độ neo train nằm trong khoảng 24,00749–25,94694 m/s
+sổ đạt điều kiện. Tốc độ neo train nằm trong khoảng 24,00749–25,94695 m/s
 và mức tăng sau hai giây nằm trong khoảng 1,00023–2,01788 m/s. Xác suất
 lấy trúng một cửa sổ bổ sung trong arm B là 1,28517% cho mỗi lần rút.
 [CSV phạm vi tốc độ theo tập](../results/speedup_data_coverage_v1.csv)
@@ -56,14 +60,17 @@ Fallback tính theo số bước fallback trên số lần kiểm tra waypoint. 
 quãng đường trong bảng cắt đến ba chữ số thập phân.
 [CSV theo seed, lớp và phương án](../results/speedup_data_v1.csv)
 
-B đạt tiêu chí cộng gộp `SPEED_UP` với 17 cặp chỉ B hoàn tất, 0 cặp chỉ A
-hoàn tất và p = 0,0000152587890625. Seed 0 và 1 cùng đạt 0/25 ở cả hai arm.
-Seed 2 tăng từ 0/25 lên 17/25. Va chạm trong nhóm tăng tốc cùng là 7/75.
-Va chạm toàn bộ tăng từ 23/300 lên 25/300, tập trung ở nhóm sang phải.
-Kết quả cho thấy bổ sung mẫu gần tốc độ đánh giá có thể cải thiện tăng tốc
-trong thiết kế này, với hiệu ứng quan sát được ở một trong ba seed.
-Các seed huấn luyện dùng lại cùng tập môi trường, nên phép thử cộng gộp
-có thể đánh giá thấp bất định do các kịch bản lặp lại.
+McNemar chính xác chỉ dùng các cặp có kết quả khác nhau giữa hai arm.
+Toàn bộ 50 cặp `SPEED_UP` từ seed 0 và 1 đều là (0, 0), nên phép thử cộng
+gộp dùng đúng 17 cặp chỉ B hoàn tất và 0 cặp chỉ A hoàn tất của seed 2.
+Vì vậy p cộng gộp (1,53 × 10⁻⁵) bằng p của riêng seed 2. Kết quả thể hiện
+chênh lệch trong một trên ba seed huấn luyện. Khả năng lặp lại qua các seed
+huấn luyện còn chờ phép thử đăng ký trước bên dưới.
+
+`LANE_RIGHT` tăng từ 11/60 lên 30/60 dù tập bổ sung chỉ có cửa sổ `SPEED_UP`.
+Fallback trong nhóm `SPEED_UP` tăng từ 503/1.816 lên 528/1.808 lượt kiểm tra
+waypoint. Va chạm toàn bộ tăng từ 23/300 lên 25/300, với hai ca tăng thêm
+ở nhóm sang phải. Những thay đổi này gợi ý kết quả nhạy với quỹ đạo huấn luyện.
 
 ## Thời gian và hiện vật
 
@@ -86,6 +93,14 @@ Gói `MyDrive/hwil-phase13-exp26/exp26-colab.tgz` gồm log, config
 và CSV từng episode. SHA-256 đối chiếu sau khi tải về là
 `1259a633968ed7deef35492bebd153ab649f008642334883d00eadb3a2286b38`.
 Dataset bổ sung và checkpoint được lưu cùng thư mục Drive.
+
+SHA-256 của sáu checkpoint `final.pt` lấy từ config của từng lượt đánh giá.
+
+| Seed | A (`original`) | B (`with_gap`) |
+|---:|---|---|
+| 0 | `a082b201224bf0155b80524354b64e8c1b413e1603cf2bbbeec385e276c872ed` | `1695679f18e1ac52f8816556b77c356b973f195c008d51799c0cd253184a3229` |
+| 1 | `51e478be3e3b6ab35ad04514bc9d7aa56ed91576f30f9e79828f7a2360faf1b8` | `ad1082e2d8fa6b5522bc2017744c02c2c9c4cc4078ff30cbf5ae92392600f5d2` |
+| 2 | `6d3ba181434d22b75500b8e3749bc0abc980525e9ac8e445a0eab0b77b21db81` | `156262a59cc7d3239c4be0735da4ff44d7c54c62e470c37845210def41b54a75` |
 
 ## Tái lập trên Colab
 
@@ -115,4 +130,72 @@ for seed in 0 1 2; do
 done
 "$py" scripts/report_paired_maneuvers.py --eval-dir "$r/eval" --output "$r/summary.csv" \
     --control original --candidate with_gap
+```
+
+## Đăng ký trước phép thử lặp lại
+
+Dùng ba seed huấn luyện mới **3, 4 và 5**. Với mỗi seed, huấn luyện checkpoint
+khởi tạo theo config EXP-24 trên tập gốc và checkpoint tham chiếu theo config
+EXP-23. Hai arm khởi tạo từ cùng checkpoint EXP-24 của seed đó. Giữ nguyên hai
+split, tokenizer, thống kê chuẩn hóa, xác suất lấy mẫu từng lớp, ngân sách 128
+bước cập nhật và toàn bộ cấu hình closed-loop của EXP-26. Đánh giá đúng lệnh
+trên cùng 100 kịch bản `100000–100099`, ghép cặp trong từng seed huấn luyện.
+
+**Tiêu chí thành công** là B hoàn tất nhiều lượt `SPEED_UP` hơn A ở ít nhất
+**2 trong 3 seed mới**. Báo số lệnh chấp nhận, số hoàn tất và số va chạm của
+từng arm theo seed, cho cả nhóm `SPEED_UP` và toàn bộ kịch bản.
+
+Chạy trong một ô `%%bash` trên Colab CPU High-RAM sau khi gắn Drive và cài
+`.venv` trong checkout có bản sửa evaluator. Các lệnh khôi phục hai bộ dữ liệu
+đã lưu, kiểm tra SHA-256 của split và ghi vào thư mục riêng cho lượt lặp lại.
+[Hướng dẫn cài môi trường Colab](colab-phase10.md)
+
+```bash
+set -euo pipefail
+cd /content/highway-imitation
+export HWIL_DATA_ROOT=/content/hwil-phase13 SDL_VIDEODRIVER=offscreen MPLBACKEND=Agg
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+py=.venv/bin/python
+phase10=/content/drive/MyDrive/hwil-phase10-backup/hwil-phase10
+exp26=/content/drive/MyDrive/hwil-phase13-exp26
+dataset="$HWIL_DATA_ROOT/datasets/v2-pixels"
+supplement="$HWIL_DATA_ROOT/datasets/v2-pixels-speedup"
+r="$HWIL_DATA_ROOT/exp26-replication-seeds-3-5"
+mkdir -p "$dataset" "$supplement" "$r/logs"
+rsync -rt --omit-dir-times "$phase10/datasets/v2-pixels/" "$dataset/"
+rsync -rt --omit-dir-times "$exp26/datasets/v2-pixels-speedup/" "$supplement/"
+printf '%s  %s\n' \
+    d2de99db3aa9e186a94684ed87f2e78bc61ddd91507db2d738f4cd8c41536443 "$dataset/splits/split.json" \
+    38be048ae7078dd9ebf1c66af6cbb491451aed24f85802824aa7bea2f3a3921f "$supplement/splits/split.json" \
+    | sha256sum --check -
+
+run_seed() (
+    seed=$1
+    "$py" scripts/train.py --config configs/model_pixels_speed_v2.yaml \
+        --seed "$seed" --runs-dir "$r/exp23"
+    "$py" scripts/train.py --config configs/model_pixels_speed_language.yaml \
+        --seed "$seed" --runs-dir "$r/exp24"
+    initial="$r/exp24/pixels_speed_language_v2-pixels/seed$seed/best.pt"
+    reference="$r/exp23/pixels_speed/seed$seed/best.pt"
+    training="$r/training/seed$seed"
+    "$py" scripts/finetune_speedup_data.py --initial-checkpoint "$initial" --output "$training"
+    for arm in original with_gap; do
+        "$py" scripts/eval_maneuver_ablation.py --dataset "$dataset" \
+            --checkpoint "$training/$arm/final.pt" --no-language-checkpoint "$reference" \
+            --seed "$seed" --output "$r/eval/$arm/seed$seed"
+    done
+)
+pids=()
+for seed in 3 4 5; do
+    run_seed "$seed" > "$r/logs/seed$seed.log" 2>&1 &
+    pids+=("$!")
+done
+status=0
+for pid in "${pids[@]}"; do
+    wait "$pid" || status=1
+done
+((status == 0))
+"$py" scripts/report_paired_maneuvers.py --eval-dir "$r/eval" --output "$r/summary.csv" \
+    --control original --candidate with_gap --seed-start 100000 --episodes 100 --training-seeds 3 4 5
+rsync -rt --omit-dir-times "$r/" "$exp26/replication-seeds-3-5/"
 ```

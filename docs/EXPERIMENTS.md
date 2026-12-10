@@ -380,9 +380,9 @@ Bốn GIF có tổng dung lượng 1.153.068 byte. Trong lượt xuất trên Wi
 | Trường | Nội dung |
 |---|---|
 | **Ngày** | 2026-12-10 |
-| **Giả thuyết** | Bổ sung cửa sổ `SPEED_UP` neo ở 24–26 m/s giúp tăng tỷ lệ hoàn tất tăng tốc, với McNemar chính xác hai phía p < 0,05 trên cặp cộng gộp. |
+| **Giả thuyết** | Bổ sung cửa sổ `SPEED_UP` neo ở 24–26 m/s giúp tăng tỷ lệ hoàn tất tăng tốc. Tiêu chí ban đầu dùng McNemar chính xác hai phía p < 0,05 trên cặp cộng gộp. |
 | **Config** | Cùng checkpoint EXP-24 theo seed 0–2, fine-tune 128 bước mỗi arm. Đánh giá mỗi checkpoint trên 100 môi trường `normal`, giữ cửa sổ phản hồi 4 s. Chạy trên Colab CPU High-RAM. |
 | **Dữ liệu** | Arm A dùng tập train `v2-pixels` gốc. Arm B thêm 303 cửa sổ từ 81 episode train của `v2-pixels-speedup`, với cùng xác suất lấy mẫu mỗi lớp. |
 | **Lệnh chạy** | [Phương pháp, lệnh tái lập và SHA-256 hiện vật](speedup-data.md) |
-| **Kết quả** | Tăng tốc từ 0/75 lên 17/75, với 17 cặp chỉ B hoàn tất, 0 cặp chỉ A hoàn tất và p = 0,0000152587890625. Va chạm trong nhóm tăng tốc giữ 7/75, va chạm toàn bộ tăng từ 23/300 lên 25/300. [Bảng theo seed và lớp](../results/speedup_data_v1.csv) |
-| **Kết luận** | Đạt tiêu chí cộng gộp. Cả 17 lượt tăng tốc thành công đến từ seed 2, còn seed 0 và 1 cùng giữ 0/25. Hiệu ứng quan sát được tập trung vào một checkpoint. |
+| **Kết quả** | B hoàn tất `SPEED_UP` lần lượt 0/25, 0/25 và 17/25 ở seed 0, 1 và 2. A đạt 0/25 ở mỗi seed. Va chạm nhóm `SPEED_UP` giữ 7/75, còn fallback tăng từ 503/1.816 lên 528/1.808. `LANE_RIGHT` tăng từ 11/60 lên 30/60 dù không thêm cửa sổ đổi làn. Va chạm toàn bộ tăng từ 23/300 lên 25/300. [Bảng theo seed và lớp](../results/speedup_data_v1.csv) |
+| **Kết luận** | McNemar chính xác loại các cặp (0, 0), nên p cộng gộp là 1,53 × 10⁻⁵, bằng p của seed 2. Mức tăng chỉ xuất hiện trong một trên ba seed và các thay đổi ở nhiều chỉ số gợi ý kết quả nhạy với quỹ đạo huấn luyện. Kết luận về mức độ lặp lại qua seed còn chờ B vượt A ở ít nhất hai trong ba seed mới. [Phép thử lặp lại đăng ký trước](speedup-data.md#đăng-ký-trước-phép-thử-lặp-lại) |
