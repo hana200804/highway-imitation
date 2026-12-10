@@ -2,21 +2,59 @@
 
 import argparse
 import csv
-from math import comb
+import json
+from math import comb, isclose
 from pathlib import Path
 from statistics import mean
+from time import perf_counter
 
+from hwil.config import git_provenance, load_config
 from hwil.language import Instruction
-from scripts.report_maneuver_ablation import match_cases
 
+if __package__:
+    from .report_maneuver_ablation import match_cases
+else:
+    from report_maneuver_ablation import match_cases
+
+REPO = Path(__file__).resolve().parents[1]
 CANDIDATES = ("gain07", "gain09")
+LOOKAHEAD_GAINS = {"default": 0.5, "gain07": 0.7, "gain09": 0.9}
 SEEDS = {"selection": range(200000, 200100), "test": range(100000, 100100)}
 LANE_LABELS = (Instruction.LANE_LEFT, Instruction.LANE_RIGHT)
+OTHER_LABELS = (Instruction.KEEP_LANE, Instruction.SLOW_DOWN, Instruction.SPEED_UP)
 GROUPS = {
     "all": None,
     "lane_changes": LANE_LABELS,
-    **{label.value: (label,) for label in LANE_LABELS},
+    **{label.value: (label,) for label in (*LANE_LABELS, *OTHER_LABELS)},
 }
+
+
+def read_provenance(directory: Path, arm: str) -> dict:
+    payload = load_config(directory / "config.yaml")
+    config = payload.get("config")
+    if not isinstance(config, dict):
+        raise ValueError(f"Missing run config in {directory}")
+    controller = config.get("controller")
+    gain = controller.get("lookahead_gain_s") if isinstance(controller, dict) else None
+    if (
+        isinstance(gain, bool)
+        or not isinstance(gain, int | float)
+        or not isclose(float(gain), LOOKAHEAD_GAINS[arm], rel_tol=0.0, abs_tol=1e-9)
+    ):
+        raise ValueError(f"Unexpected lookahead_gain_s for {arm} in {directory}: {gain!r}")
+    if config.get("display_driver") != "offscreen":
+        raise ValueError(f"Expected offscreen display_driver in {directory}")
+    split_sha256 = config.get("split_sha256")
+    if not isinstance(split_sha256, str) or not split_sha256:
+        raise ValueError(f"Missing split_sha256 in {directory}")
+    checkpoints = config.get("checkpoint_sha256")
+    if (
+        not isinstance(checkpoints, dict)
+        or checkpoints.keys() != {"language", "baseline"}
+        or any(not isinstance(value, str) or not value for value in checkpoints.values())
+    ):
+        raise ValueError(f"Missing checkpoint_sha256 in {directory}")
+    return {"split_sha256": split_sha256, "checkpoint_sha256": checkpoints}
 
 
 def read_episodes(directory: Path, training_seed: int, seeds: range) -> dict[int, dict]:
@@ -70,7 +108,24 @@ def summarize(episodes: list[dict], control: list[dict], arm: str, seed: int | s
 def aggregate(directory: Path, arms: tuple[str, ...], seeds: range) -> list[dict]:
     pooled = {arm: [] for arm in arms}
     output = []
+    expected_split: str | None = None
+    seen_checkpoints: set[tuple[str, str]] = set()
     for seed in (0, 1, 2):
+        provenance = {arm: read_provenance(directory / arm / f"seed{seed}", arm) for arm in arms}
+        default_checkpoints = provenance["default"]["checkpoint_sha256"]
+        checkpoint_pair = (default_checkpoints["language"], default_checkpoints["baseline"])
+        if checkpoint_pair in seen_checkpoints:
+            raise ValueError(f"Duplicate checkpoint_sha256 across training seeds at seed {seed}")
+        seen_checkpoints.add(checkpoint_pair)
+        for arm, meta in provenance.items():
+            if expected_split is None:
+                expected_split = meta["split_sha256"]
+            elif meta["split_sha256"] != expected_split:
+                raise ValueError(f"Mismatched split_sha256 for {arm} seed {seed} in {directory}")
+            if meta["checkpoint_sha256"] != default_checkpoints:
+                raise ValueError(
+                    f"Mismatched checkpoint_sha256 for {arm} seed {seed} in {directory}"
+                )
         runs = {arm: read_episodes(directory / arm / f"seed{seed}", seed, seeds) for arm in arms}
         control = [runs["default"][key] for key in seeds]
         for arm, episodes in runs.items():
@@ -105,6 +160,8 @@ def main() -> None:
     selecting = args.stage == "selection"
     if selecting == bool(args.candidate):
         parser.error("Pass --candidate for the test stage only")
+    started = perf_counter()
+    git = git_provenance(REPO)
     arms = ("default", *CANDIDATES) if selecting else ("default", args.candidate)
     rows = aggregate(args.eval_dir, arms, SEEDS[args.stage])
     pending = args.output.with_suffix(".csv.partial")
@@ -113,6 +170,17 @@ def main() -> None:
         writer.writeheader()
         writer.writerows(rows)
     pending.replace(args.output)
+    metadata_path = args.output.with_name(f"{args.output.name}.meta.json")
+    pending_meta = metadata_path.with_suffix(".json.partial")
+    with pending_meta.open("w", encoding="utf-8") as stream:
+        json.dump(
+            {"git": git, "wall_clock_seconds": perf_counter() - started},
+            stream,
+            indent=2,
+            allow_nan=False,
+        )
+        stream.write("\n")
+    pending_meta.replace(metadata_path)
     if selecting:
         print(select_gain(rows))
 
