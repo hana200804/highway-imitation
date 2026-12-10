@@ -385,7 +385,8 @@ Bốn GIF có tổng dung lượng 1.153.068 byte. Trong lượt xuất trên Wi
 | **Dữ liệu** | Arm A dùng tập train `v2-pixels` gốc. Arm B thêm 303 cửa sổ từ 81 episode train của `v2-pixels-speedup`, với cùng xác suất lấy mẫu mỗi lớp. |
 | **Lệnh chạy** | [Phương pháp, lệnh tái lập và SHA-256 hiện vật](speedup-data.md) |
 | **Kết quả** | B hoàn tất `SPEED_UP` lần lượt 0/25, 0/25 và 17/25 ở seed 0, 1 và 2. A đạt 0/25 ở mỗi seed. Va chạm nhóm `SPEED_UP` giữ 7/75, còn fallback tăng từ 503/1.816 lên 528/1.808. `LANE_RIGHT` tăng từ 11/60 lên 30/60 dù không thêm cửa sổ đổi làn. Va chạm toàn bộ tăng từ 23/300 lên 25/300. [Bảng theo seed và lớp](../results/speedup_data_v1.csv) |
-| **Kết luận** | McNemar chính xác loại các cặp (0, 0), nên p cộng gộp là 1,53 × 10⁻⁵, bằng p của seed 2. Mức tăng chỉ xuất hiện trong một trên ba seed và các thay đổi ở nhiều chỉ số gợi ý kết quả nhạy với quỹ đạo huấn luyện. Kết luận về mức độ lặp lại qua seed còn chờ B vượt A ở ít nhất hai trong ba seed mới. [Phép thử lặp lại đăng ký trước](speedup-data.md#đăng-ký-trước-phép-thử-lặp-lại) |
+| **Kết luận lượt đầu** | McNemar chính xác loại các cặp (0, 0), nên p cộng gộp là 1,53 × 10⁻⁵, bằng p của seed 2. Mức tăng chỉ xuất hiện trong một trên ba seed và các thay đổi ở nhiều chỉ số gợi ý kết quả nhạy với quỹ đạo huấn luyện. |
+| **Phép thử lặp lại** | Trên seed 3–5, cả A và B hoàn tất 0/25 lượt `SPEED_UP` ở mỗi seed. B vượt A ở 0/3 seed, dưới ngưỡng đăng ký trước 2/3. Va chạm trong nhóm tăng tốc giữ ở 6/75, còn tổng va chạm giảm 28/300 → 25/300. Colab CPU chạy tại `60f71b5` trong 8.027 s. [Phương pháp và SHA-256](speedup-data.md#kết-quả-phép-thử-lặp-lại) · [CSV theo seed và lớp](../results/speedup_data_replication_seeds_3_5.csv) |
 
 ### EXP-27 — Tăng tầm nhìn trước của Pure Pursuit khi đổi làn
 
