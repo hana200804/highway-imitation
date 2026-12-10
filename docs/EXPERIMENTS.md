@@ -362,3 +362,15 @@ Bốn GIF có tổng dung lượng 1.153.068 byte. Trong lượt xuất trên Wi
 | **Lệnh chạy** | [Lệnh gắn nhãn, huấn luyện và đánh giá trên Colab](colab-phase10.md#exp-24--điều-kiện-hóa-policy-ảnh-bằng-chỉ-dẫn) |
 | **Kết quả** | ADE test trên nhóm thao tác là 0,5896 ± 0,0077 m với lệnh đúng, 1,7740 ± 0,0060 m với lệnh ngẫu nhiên và 1,1408 ± 0,0170 m với lệnh rỗng. Closed-loop lần lượt đạt 32/80, 19/80 và 21/80 thao tác, so với 14/80 của EXP-23. Hai phép McNemar có p = 0,000244140625 và p = 0,0009765625. Không có chỉ dẫn nào bị từ chối trong lượt đo chính. Lớp an toàn từ chối 559/2.394 dự đoán waypoint ở chế độ lệnh đúng. [Bảng đầy đủ](../results/language_pixels_v2.md) |
 | **Kết luận** | Đạt tiêu chí. Lệnh đúng hoàn tất nhiều thao tác hơn cả hai đối chứng ablation, với p < 0,05. Tuân thủ thao tác là 40% trên một checkpoint ở mật độ `normal`. Bộ phân tích dựa trên luật xử lý các cách diễn đạt và cung cấp lệnh chuẩn hóa cho mô hình. Lượt đầu `3758522` không hợp lệ do biểu diễn token thay đổi theo cách diễn đạt và đầu vào rỗng chưa có trong train. [PR #23 sửa pipeline](https://github.com/hana200804/highway-imitation/pull/23) |
+
+### EXP-25 — Tăng trọng số lấy mẫu cho sang phải và tăng tốc
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-10 |
+| **Giả thuyết** | Trọng số lấy mẫu gấp bốn cho hai lớp mục tiêu có thể tăng tỷ lệ hoàn tất closed-loop so với fine-tune giữ nguyên trọng số lớp. |
+| **Config** | Baseline EXP-24 và hai lượt fine-tune ghép cặp từ cùng checkpoint của từng seed 0–2. Đánh giá trên 100 môi trường `normal` theo EXP-24. |
+| **Dữ liệu** | Bản sao Drive của `v2-pixels` với split gốc. Fine-tune trên cùng 128 episode train. |
+| **Lệnh chạy** | [Quy trình tái lập](maneuver-ablation.md#tái-lập) |
+| **Kết quả** | Matched và targeted cùng đạt 28/60 lượt sang phải và 0/75 lượt tăng tốc. Targeted thắng 5 cặp và thua 5 cặp ở sang phải. Va chạm là 25/300 với targeted và 21/300 với matched. [Bảng theo seed và lớp](../results/maneuver_ablation_v1.csv) |
+| **Kết luận** | Phép thử chưa cho thấy lợi ích của tăng trọng số. Toàn bộ 1.960 cửa sổ train tăng tốc bắt đầu ở tốc độ không quá 22,78 m/s, còn bài đo phát lệnh ở 25 m/s. |
