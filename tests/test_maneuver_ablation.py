@@ -14,6 +14,7 @@ from hwil.dataset import Normalizer, compute_file_sha256
 from hwil.language import Instruction, WordTokenizer
 from hwil.language_dataset import INSTRUCTIONS
 from hwil.split import save_split
+from scripts import eval_maneuver_ablation as evaluate
 from scripts import report_maneuver_ablation as report
 from scripts.finetune_maneuver_ablation import (
     CONFIG,
@@ -22,7 +23,8 @@ from scripts.finetune_maneuver_ablation import (
 )
 
 
-def test_training_subset_uses_only_selected_train_episodes_and_their_windows(tmp_path):
+@pytest.fixture
+def training_subset_inputs(tmp_path):
     split = {"train": [8, 3, 5, 1], "val": [2], "test": [4]}
     split_file = save_split(split, tmp_path / "splits" / "split.json")
     split_hash = compute_file_sha256(split_file)
@@ -75,8 +77,15 @@ def test_training_subset_uses_only_selected_train_episodes_and_their_windows(tmp
         "split_file_sha256": split_hash,
         "tokenizer": tokenizer.to_dict(),
     }
+    return tmp_path, checkpoint, split
+
+
+def test_training_subset_uses_only_selected_train_episodes_and_their_windows(
+    training_subset_inputs,
+):
+    dataset, checkpoint, _ = training_subset_inputs
     seed = load_config(CONFIG)["subset_seed"]
-    data, selected = load_training_subset(tmp_path, checkpoint, 2, subset_seed=seed)
+    data, selected = load_training_subset(dataset, checkpoint, 2, subset_seed=seed)
     assert selected == [8, 1]
     assert data.windows.raw_windows.episode_id.tolist() == selected
     assert data.labels.tolist() == [
@@ -84,7 +93,74 @@ def test_training_subset_uses_only_selected_train_episodes_and_their_windows(tmp
         INSTRUCTIONS.index(Instruction.SPEED_UP),
     ]
     with pytest.raises(ValueError, match="1 to 4 training episodes"):
-        load_training_subset(tmp_path, checkpoint, 5, subset_seed=seed)
+        load_training_subset(dataset, checkpoint, 5, subset_seed=seed)
+
+
+def test_training_subset_can_load_all_training_episodes_without_a_sampling_seed(
+    training_subset_inputs,
+):
+    original_dir, checkpoint, split = training_subset_inputs
+    data, episodes = load_training_subset(original_dir, checkpoint, None)
+    assert episodes == split["train"]
+    assert data.windows.raw_windows.episode_id.tolist() == split["train"]
+    with pytest.raises(ValueError, match="requires a sampling seed"):
+        load_training_subset(original_dir, checkpoint, 2)
+
+
+def test_eval_cli_passes_new_seed_to_closed_loop_without_running_it(monkeypatch, tmp_path):
+    dataset = tmp_path / "dataset"
+    split = save_split({"train": [0], "val": [1], "test": [2]}, dataset / "splits" / "split.json")
+    (dataset / "metadata.json").write_text('{"episodes": [{"seed": 0}]}', encoding="utf-8")
+    normalizer = Normalizer.from_dict(
+        {
+            "data_version": "v2-pixels",
+            "split_file_sha256": compute_file_sha256(split),
+            "std_floor": 0.01,
+            "ego": {"mean": [0.0] * 6, "std": [1.0] * 6},
+            "nbr": {"mean": [0.0] * 6, "std": [1.0] * 6},
+            "target": {"mean": [0.0] * 2, "std": [1.0] * 2},
+        }
+    )
+    normalizer.save(split.parent / "normalizer.json")
+    paths = {role: tmp_path / f"{role}.pt" for role in ("language", "baseline")}
+    for role, path in paths.items():
+        path.write_bytes(role.encode())
+    output = tmp_path / "evaluation"
+    monkeypatch.setattr(evaluate.pygame.display, "init", lambda: None)
+    monkeypatch.setattr(evaluate.pygame.display, "get_driver", lambda: "test")
+    monkeypatch.setattr(evaluate.torch, "set_num_threads", lambda _: None)
+    monkeypatch.setattr(evaluate, "held_out_seeds", lambda *args: range(100000, 100002))
+
+    def rows_by_seed(checkpoints, config, normalizer, env_seeds, *, modes):
+        assert config["closed_loop"]["checkpoint_seed"] == 3
+        assert checkpoints == {3: paths}
+        assert modes == ("correct",)
+        return ({"seed": seed} for seed in env_seeds)
+
+    monkeypatch.setattr(evaluate, "closed_loop_rows", rows_by_seed)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "eval_maneuver_ablation.py",
+            "--dataset",
+            str(dataset),
+            "--checkpoint",
+            str(paths["language"]),
+            "--no-language-checkpoint",
+            str(paths["baseline"]),
+            "--seed",
+            "3",
+            "--output",
+            str(output),
+        ],
+    )
+    evaluate.main()
+    assert (output / "episodes.csv").read_text(encoding="utf-8").splitlines() == [
+        "seed",
+        "100000",
+        "100001",
+    ]
 
 
 def test_sampling_multiplier_changes_only_target_class_weights():

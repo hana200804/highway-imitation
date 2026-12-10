@@ -375,6 +375,18 @@ Bốn GIF có tổng dung lượng 1.153.068 byte. Trong lượt xuất trên Wi
 | **Kết quả** | Matched và targeted cùng đạt 28/60 lượt sang phải và 0/75 lượt tăng tốc. Targeted thắng 5 cặp và thua 5 cặp ở sang phải. Va chạm là 25/300 với targeted và 21/300 với matched. [Bảng theo seed và lớp](../results/maneuver_ablation_v1.csv) |
 | **Kết luận** | Phép thử chưa cho thấy lợi ích của tăng trọng số. Toàn bộ 1.960 cửa sổ train tăng tốc bắt đầu ở tốc độ không quá 22,78 m/s, còn bài đo phát lệnh ở 25 m/s. |
 
+### EXP-26 — Bổ sung cửa sổ tăng tốc gần 25 m/s
+
+| Trường | Nội dung |
+|---|---|
+| **Ngày** | 2026-12-10 |
+| **Giả thuyết** | Bổ sung cửa sổ `SPEED_UP` neo ở 24–26 m/s giúp tăng tỷ lệ hoàn tất tăng tốc. Tiêu chí ban đầu dùng McNemar chính xác hai phía p < 0,05 trên cặp cộng gộp. |
+| **Config** | Cùng checkpoint EXP-24 theo seed 0–2, fine-tune 128 bước mỗi arm. Đánh giá mỗi checkpoint trên 100 môi trường `normal`, giữ cửa sổ phản hồi 4 s. Chạy trên Colab CPU High-RAM. |
+| **Dữ liệu** | Arm A dùng tập train `v2-pixels` gốc. Arm B thêm 303 cửa sổ từ 81 episode train của `v2-pixels-speedup`, với cùng xác suất lấy mẫu mỗi lớp. |
+| **Lệnh chạy** | [Phương pháp, lệnh tái lập và SHA-256 hiện vật](speedup-data.md) |
+| **Kết quả** | B hoàn tất `SPEED_UP` lần lượt 0/25, 0/25 và 17/25 ở seed 0, 1 và 2. A đạt 0/25 ở mỗi seed. Va chạm nhóm `SPEED_UP` giữ 7/75, còn fallback tăng từ 503/1.816 lên 528/1.808. `LANE_RIGHT` tăng từ 11/60 lên 30/60 dù không thêm cửa sổ đổi làn. Va chạm toàn bộ tăng từ 23/300 lên 25/300. [Bảng theo seed và lớp](../results/speedup_data_v1.csv) |
+| **Kết luận** | McNemar chính xác loại các cặp (0, 0), nên p cộng gộp là 1,53 × 10⁻⁵, bằng p của seed 2. Mức tăng chỉ xuất hiện trong một trên ba seed và các thay đổi ở nhiều chỉ số gợi ý kết quả nhạy với quỹ đạo huấn luyện. Kết luận về mức độ lặp lại qua seed còn chờ B vượt A ở ít nhất hai trong ba seed mới. [Phép thử lặp lại đăng ký trước](speedup-data.md#đăng-ký-trước-phép-thử-lặp-lại) |
+
 ### EXP-27 — Tăng tầm nhìn trước của Pure Pursuit khi đổi làn
 
 | Trường | Nội dung |

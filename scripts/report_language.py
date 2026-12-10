@@ -5,11 +5,11 @@ import csv
 import json
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
-from math import comb
 from pathlib import Path
 from statistics import mean, stdev
 
 from hwil.config import Config, load_config
+from hwil.eval_report import exact_mcnemar
 from hwil.language import ABLATIONS, Instruction
 
 LABELS = [label.value for label in Instruction]
@@ -130,8 +130,6 @@ def mcnemar_maneuvers(rows: list[Config]) -> list[Config]:
             raise ValueError(f"Accepted maneuver seeds differ between correct and {mode}")
         correct_only = sum(correct[seed] and not alternative[seed] for seed in correct)
         alternative_only = sum(alternative[seed] and not correct[seed] for seed in correct)
-        discordant = correct_only + alternative_only
-        tail = sum(comb(discordant, k) for k in range(min(correct_only, alternative_only) + 1))
         comparisons.append(
             {
                 "scope": "mcnemar",
@@ -140,7 +138,7 @@ def mcnemar_maneuvers(rows: list[Config]) -> list[Config]:
                 "count": len(correct),
                 "correct_only": correct_only,
                 "alternative_only": alternative_only,
-                "p_value": min(1.0, 2 * tail / 2**discordant) if correct else None,
+                "p_value": exact_mcnemar(correct_only, alternative_only) if correct else None,
             }
         )
     return comparisons
