@@ -246,6 +246,35 @@ def test_deterministic_pool_weights_match_adaptive_average_pooling():
     )
 
 
+def test_online_vision_stub_encodes_each_frame_once_in_causal_order():
+    config = load_eval_config(CONFIGS / "eval_siglip_vision.yaml")
+    config["env"] = config["traffic_envs"]["normal"]
+    model_config = load_training_config(CONFIGS / "model_siglip_vision.yaml")
+    model_config["model"]["vision_embedding_dim"] = 1
+    model = build_model(model_config)
+    normalizer = Normalizer.fit(WindowDataset([_synthetic_episode()]))
+    env = SimpleNamespace(vehicle=SimpleNamespace(speed=23.0))
+    seen = []
+
+    def encode(frames):
+        seen.append(int(frames[0, 0, 0]))
+        return torch.tensor([[seen[-1]]], dtype=torch.float32)
+
+    driver = LearnedDriver(config, model, normalizer, vision_encoder=encode)
+    for step in range(1, 8):
+        frames = np.zeros((5, 8, 4), dtype=np.uint8)
+        frames[-1, 0, 0] = step
+        batch = driver._input_batch(env, step, frames)
+        if step < 6:
+            assert batch is None
+        else:
+            torch.testing.assert_close(
+                batch["vision_features"].flatten(),
+                torch.arange(step - 4, step + 1, dtype=torch.float32),
+            )
+    assert seen == [2, 3, 4, 5, 6, 7]
+
+
 @torch.inference_mode()
 def test_pixel_language_fusion_uses_causal_windows_and_unmasked_tokens(tmp_path):
     config = load_training_config(CONFIGS / "model_pixels_speed_language.yaml")
