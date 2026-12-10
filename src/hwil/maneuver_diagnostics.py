@@ -22,7 +22,7 @@ from torch import Tensor, nn
 from hwil.config import Config
 from hwil.controller import PurePursuitController, to_env_action
 from hwil.dataset import Normalizer, compute_file_sha256
-from hwil.eval import StepTelemetry, evaluate_episode
+from hwil.eval import RolloutHook, StepObserver, StepTelemetry, evaluate_episode
 from hwil.language import (
     Instruction,
     InstructionValidator,
@@ -181,6 +181,9 @@ def trace_language_episode(
     training_seed: int,
     env_seed: int,
     mode: str = "correct",
+    instruction_text: str | None = None,
+    hook: RolloutHook | None = None,
+    step_observer: StepObserver | None = None,
 ) -> EpisodeDiagnostic:
     """Run one closed-loop episode via evaluate_episode and record all 5 diagnostic stages."""
     closed = config["closed_loop"]
@@ -198,13 +201,19 @@ def trace_language_episode(
 
     seed_start = config["evaluation"]["seed_start"]
     draw_seed = config["ablation_seed"] + env_seed
-    source = partial(
-        select_feasible_request,
-        preferred=(env_seed - seed_start) % len(Instruction),
-        pools=phrases,
-        validator=validator,
-        seed=draw_seed,
-    )
+    if instruction_text is not None:
+
+        def source(env: AbstractEnv, text: str = instruction_text) -> str:
+            del env
+            return text
+    else:
+        source = partial(
+            select_feasible_request,
+            preferred=(env_seed - seed_start) % len(Instruction),
+            pools=phrases,
+            validator=validator,
+            seed=draw_seed,
+        )
     rollout = InstructionRollout(
         source,
         validator,
@@ -290,12 +299,15 @@ def trace_language_episode(
             ):
                 row[key] = None
         step_rows.append(row)
+        if step_observer is not None:
+            step_observer(telemetry)
 
     metrics = evaluate_episode(
         {**config, "env": {"id": normal["id"], "config": env_settings}},
         env_seed,
         (model, normalizer),
         instruction_source=tracing_source,
+        hook=hook,
         step_observer=on_step,
     )
     decision = rollout.decision
