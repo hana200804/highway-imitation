@@ -1,0 +1,6 @@
+extends: eval_closed_loop_pixels_speed_v2.yaml
+evaluation:
+  policies: [pixels_speed]
+  runs_subdir: vision
+  pretrained_device: cuda
+  workers: 1

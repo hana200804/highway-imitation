@@ -14,7 +14,7 @@ from hwil.eval import LearnedDriver, evaluate_episode, load_eval_config
 from hwil.language import Instruction, WordTokenizer
 from hwil.language_dataset import LanguageWindowDataset
 from hwil.models import PixelPolicy, build_model
-from hwil.models_pixels import PixelHistoryEncoder
+from hwil.models_pixels import PixelHistoryEncoder, _pool_weights
 from hwil.pixels import build_pixel_history, load_pixel_config
 from hwil.train import load_training_config
 
@@ -212,6 +212,67 @@ def test_online_speed_input_is_aligned_with_latest_post_step_image():
     assert batch["ego_speed"].shape == (1, 1)
     for key in ("pixels", "ego_speed"):
         torch.testing.assert_close(batch[key][0], offline[key])
+
+
+def test_frozen_vision_history_and_text_head_can_be_combined():
+    episode = _synthetic_episode()
+    features = np.arange(len(episode["ego"]) * 3, dtype=np.float32).reshape(-1, 3)
+    episode["vision_features"] = features
+    dataset = WindowDataset([episode], include_ego_speed=True)
+    sample = dataset[2]
+    torch.testing.assert_close(sample["vision_features"], torch.from_numpy(features[2:7]))
+    assert "pixels" not in sample
+
+    config = load_training_config(CONFIGS / "model_siglip_vision_text.yaml")
+    config["model"].update(vision_embedding_dim=3, text_embedding_dim=2)
+    model = build_model(config)
+    prediction = model(
+        {
+            "vision_features": sample["vision_features"].unsqueeze(0),
+            "ego_speed": sample["ego_speed"].unsqueeze(0),
+            "instr_features": torch.tensor([[0.25, 0.75]]),
+        }
+    )
+    assert prediction.shape == (1, 10, 2)
+
+
+def test_deterministic_pool_weights_match_adaptive_average_pooling():
+    pixels = torch.arange(3 * 7 * 20, dtype=torch.float32).reshape(3, 7, 20)
+    rows = _pool_weights(7, 4, pixels)
+    columns = _pool_weights(20, 8, pixels)
+    torch.testing.assert_close(
+        (rows @ pixels) @ columns.T,
+        torch.nn.functional.adaptive_avg_pool2d(pixels, (4, 8)),
+    )
+
+
+def test_online_vision_stub_encodes_each_frame_once_in_causal_order():
+    config = load_eval_config(CONFIGS / "eval_siglip_vision.yaml")
+    config["env"] = config["traffic_envs"]["normal"]
+    model_config = load_training_config(CONFIGS / "model_siglip_vision.yaml")
+    model_config["model"]["vision_embedding_dim"] = 1
+    model = build_model(model_config)
+    normalizer = Normalizer.fit(WindowDataset([_synthetic_episode()]))
+    env = SimpleNamespace(vehicle=SimpleNamespace(speed=23.0))
+    seen = []
+
+    def encode(frames):
+        seen.append(int(frames[0, 0, 0]))
+        return torch.tensor([[seen[-1]]], dtype=torch.float32)
+
+    driver = LearnedDriver(config, model, normalizer, vision_encoder=encode)
+    for step in range(1, 8):
+        frames = np.zeros((5, 8, 4), dtype=np.uint8)
+        frames[-1, 0, 0] = step
+        batch = driver._input_batch(env, step, frames)
+        if step < 6:
+            assert batch is None
+        else:
+            torch.testing.assert_close(
+                batch["vision_features"].flatten(),
+                torch.arange(step - 4, step + 1, dtype=torch.float32),
+            )
+    assert seen == [2, 3, 4, 5, 6, 7]
 
 
 @torch.inference_mode()

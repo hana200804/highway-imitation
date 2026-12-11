@@ -313,8 +313,17 @@ class InstructionValidator:
         instruction = _parse_instruction(words)
         if instruction is None:
             return Decision(False, Reason.LOW_CONFIDENCE, None, 0.0)
-        confidence = 1.0 - unk_fraction
+        return self.assess_label(instruction, ego_state, scene, confidence=1.0 - unk_fraction)
 
+    def assess_label(
+        self,
+        instruction: Instruction,
+        ego_state: EgoState,
+        scene: Scene,
+        *,
+        confidence: float = 1.0,
+    ) -> Decision:
+        """Validate a known benchmark label against the scene without parsing text."""
         if (
             not isfinite(ego_state.speed_mps)
             or not isfinite(scene.speed_limit_mps)

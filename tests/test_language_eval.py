@@ -20,7 +20,7 @@ from hwil.language import (
     ValidatorConfig,
     WordTokenizer,
 )
-from hwil.language_eval import InstructionRollout
+from hwil.language_eval import BenchmarkInstructionValidator, InstructionRollout
 from scripts import eval_language
 from scripts.eval_closed_loop import load_eval_config
 from scripts.eval_language import PROBES, prepare_probe
@@ -119,6 +119,51 @@ def test_canonical_checkpoint_feeds_train_tokens_for_held_out_rollout(monkeypatc
     np.testing.assert_array_equal(batch["instr_mask"][0], mask)
     assert request.metrics()["instruction_text"] == held_out
     assert request.metrics()["instruction_accepted"]
+
+
+def test_frozen_rollout_uses_benchmark_label_and_raw_embedding(monkeypatch):
+    pools = load_config(CONFIGS / "language.yaml")["paraphrases"]
+    tokenizer = WordTokenizer.fit(pools["train"], max_length=12)
+    held_out = {**pools["held_out"], Instruction.LANE_LEFT: ["leftwards please"]}
+    validator = BenchmarkInstructionValidator(tokenizer, ValidatorConfig(), held_out)
+    expected = torch.tensor([0.1, 0.8])
+    features = {
+        "leftwards please": expected,
+        held_out[Instruction.KEEP_LANE][0]: torch.zeros(2),
+    }
+    monkeypatch.setattr(
+        "hwil.language_eval.instruction_scene", lambda env: (EgoState(1, 20), Scene(3, 30))
+    )
+    rollout = InstructionRollout(
+        lambda env: "leftwards please",
+        validator,
+        held_out,
+        mode="correct",
+        seed=0,
+        response_steps=5,
+        speed_delta_mps=1.0,
+        text_features=features,
+    )
+    batch = {}
+    rollout.before_predict(None, 6, batch)
+    assert set(batch) == {"instr_features"}
+    torch.testing.assert_close(batch["instr_features"][0], expected)
+    assert rollout.metrics()["requested_instruction"] == Instruction.LANE_LEFT
+
+
+def test_benchmark_validator_converts_yaml_string_labels_to_instruction():
+    config = load_config(CONFIGS / "language.yaml")
+    held_out = config["paraphrases"]["held_out"]
+    assert all(type(key) is str for key in held_out)
+    tokenizer = WordTokenizer.fit(config["paraphrases"]["train"], **config["tokenizer"])
+    validator = BenchmarkInstructionValidator(tokenizer, ValidatorConfig(), held_out)
+    phrase = held_out["LANE_LEFT"][0]
+    decision = validator.assess(phrase, EgoState(1, 20), Scene(3, 30))
+    assert decision.accepted
+    assert type(decision.parsed_instruction) is Instruction
+    assert decision.parsed_instruction is Instruction.LANE_LEFT
+    with pytest.raises(ValueError, match="NOT_A_LABEL"):
+        BenchmarkInstructionValidator(tokenizer, ValidatorConfig(), {"NOT_A_LABEL": ["bad"]})
 
 
 @pytest.mark.parametrize("modes", [None, ("correct",), ("no_language", "random"), ()])

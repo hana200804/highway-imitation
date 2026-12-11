@@ -1,0 +1,8 @@
+extends: model_pixels_speed_v2.yaml
+model:
+  vision_embedding_dim: 768
+pretrained:
+  model_id: google/siglip-base-patch16-224
+  revision: 7fd15f0689c79d79e38b1c2e2e2370a7bf2761ed
+  batch_size: 128
+  precision: float16

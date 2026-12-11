@@ -13,6 +13,7 @@ from hwil.language import WordTokenizer
 from hwil.language_dataset import LanguageWindowDataset, load_language_artifacts
 from hwil.language_open_loop import score_language_split
 from hwil.pixels import PIXEL_POLICY_TYPES, PIXEL_SPEED_POLICY
+from hwil.pretrained import bind_embedding_caches, cache_path, load_text_features
 from hwil.split import EpisodeId, EpisodeSplit, load_split, parse_episode_int_id
 from hwil.train import evaluate_policy, load_checkpoint
 
@@ -66,6 +67,7 @@ def _held_out_dataset(
     dataset_dir: Path,
     episodes: Sequence[EpisodeId],
     normalizer: Normalizer | None,
+    vision_cache: Path | None = None,
 ) -> WindowDataset:
     sequence = config["sequence"]
     model_type = config.get("model", {}).get("type")
@@ -78,6 +80,7 @@ def _held_out_dataset(
         normalizer=normalizer,
         load_pixels=model_type in PIXEL_POLICY_TYPES,
         include_ego_speed=model_type == PIXEL_SPEED_POLICY,
+        vision_cache=vision_cache,
     )
 
 
@@ -89,6 +92,13 @@ def held_out_loaders(
     tokenizer: WordTokenizer | None = None,
 ) -> tuple[dict[str, DataLoader], str]:
     dataset_dir, split, split_hash = _checkpoint_split(config, data_root, normalizer)
+    bind_embedding_caches(config, data_root)
+    features = load_text_features(config, data_root)
+    vision_cache = (
+        cache_path(config, data_root, "vision")
+        if config.get("model", {}).get("vision_embedding_dim")
+        else None
+    )
     if tokenizer is not None:
         language_dir = dataset_dir / "language"
         saved_tokenizer, language_config = load_language_artifacts(language_dir, config, split_hash)
@@ -99,7 +109,7 @@ def held_out_loaders(
             raise ValueError("Checkpoint language settings do not match the selected annotations")
     loaders = {}
     for name in EVAL_SPLITS:
-        dataset = _held_out_dataset(config, dataset_dir, split[name], normalizer)
+        dataset = _held_out_dataset(config, dataset_dir, split[name], normalizer, vision_cache)
         if tokenizer is not None:
             dataset = LanguageWindowDataset(
                 dataset,
@@ -108,6 +118,7 @@ def held_out_loaders(
                 language_config,
                 split=name,
                 seed=config["seed"],
+                text_features=features,
             )
         loaders[name] = DataLoader(dataset, batch_size=config["dataset"]["batch_size"])
     return loaders, split_hash
@@ -118,6 +129,8 @@ def _score_reference_test(
 ) -> Config:
     if config["model"]["type"] not in PIXEL_POLICY_TYPES:
         raise ValueError("Reference test scoring requires a pixel checkpoint")
+    if config["model"].get("vision_embedding_dim"):
+        raise ValueError("Frozen vision evaluation requires a cache for the selected dataset")
     if Path(version).parts != (version,) or version == "..":
         raise ValueError("The test data version must be a single directory name")
 

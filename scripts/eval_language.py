@@ -26,10 +26,11 @@ from hwil.language import (
     WordTokenizer,
     sample_paraphrase,
 )
-from hwil.language_eval import InstructionRollout, instruction_scene
+from hwil.language_eval import BenchmarkInstructionValidator, InstructionRollout, instruction_scene
 from hwil.language_open_loop import score_language_split
 from hwil.open_loop import held_out_loaders
 from hwil.pixels import PIXEL_POLICY_TYPES
+from hwil.pretrained import FrozenSiglip, bind_embedding_caches, load_text_features
 from hwil.train import load_checkpoint
 
 REPO = Path(__file__).resolve().parents[1]
@@ -90,12 +91,26 @@ def open_loop_rows(
     for seed, pair in paths.items():
         models, checkpoint = load_pair(pair, seed, config, normalizer)
         tokenizer = WordTokenizer.from_dict(checkpoint["tokenizer"])
-        loaders, _ = held_out_loaders(
-            checkpoint["run_config"], root, normalizer, tokenizer=tokenizer
-        )
+        run = checkpoint["run_config"]
+        loaders, _ = held_out_loaders(run, root, normalizer, tokenizer=tokenizer)
+        baseline_loaders = loaders
+        if run.get("model", {}).get("vision_embedding_dim"):
+            baseline_model = {
+                key: value for key, value in run["model"].items() if key != "vision_embedding_dim"
+            }
+            baseline_run = {
+                **run,
+                "model": baseline_model,
+                "embedding_provenance": {"text": run["embedding_provenance"]["text"]},
+            }
+            baseline_loaders, _ = held_out_loaders(
+                baseline_run, root, normalizer, tokenizer=tokenizer
+            )
         for mode in ABLATIONS:
-            model = models["baseline" if mode == "no_language" else "language"]
-            for split, loader in loaders.items():
+            device = config.get("open_loop_device", "cpu")
+            model = models["baseline" if mode == "no_language" else "language"].to(device)
+            mode_loaders = baseline_loaders if mode == "no_language" else loaders
+            for split, loader in mode_loaders.items():
                 scores = score_language_split(
                     model,
                     loader,
@@ -103,6 +118,7 @@ def open_loop_rows(
                     split=split,
                     mode=mode,
                     seed=config["ablation_seed"],
+                    device=device,
                 )
                 for label, score in scores.items():
                     yield {
@@ -149,6 +165,7 @@ def closed_loop_rows(
     *,
     probes: bool = False,
     modes: Sequence[str] = ABLATIONS,
+    data_root: Path | None = None,
 ) -> Iterator[Config]:
     closed = config["closed_loop"]
     checkpoint_seed = closed["checkpoint_seed"]
@@ -157,6 +174,17 @@ def closed_loop_rows(
     annotation = checkpoint["run_config"]["language"]["annotations"]
     phrases = annotation["paraphrases"]["held_out"]
     validator_config = ValidatorConfig(**annotation["validator"])
+    run = checkpoint["run_config"]
+    root = data_root if data_root is not None else resolve_data_root()
+    bind_embedding_caches(run, root)
+    features = load_text_features(run, root)
+    encoder = (
+        FrozenSiglip(run["pretrained"], config["pretrained_device"])
+        if run.get("model", {}).get("vision_embedding_dim")
+        else None
+    )
+    if probes and features is not None:
+        raise ValueError("Unlabelled parser probes do not apply to the frozen-text benchmark")
     normal = config["traffic_envs"]["normal"]
     env_settings = {
         **normal["config"],
@@ -169,7 +197,11 @@ def closed_loop_rows(
         else ((seed, mode, None) for seed in seeds for mode in modes)
     )
     for index, (seed, mode, reason) in enumerate(cases, start=1):
-        validator = InstructionValidator(tokenizer, validator_config)
+        validator = (
+            BenchmarkInstructionValidator(tokenizer, validator_config, phrases)
+            if features is not None
+            else InstructionValidator(tokenizer, validator_config)
+        )
         draw_seed = config["ablation_seed"] + seed
         setup = None
         settings = env_settings
@@ -201,14 +233,21 @@ def closed_loop_rows(
             seed=draw_seed,
             response_steps=closed["response_steps"],
             speed_delta_mps=closed["speed_delta_mps"],
+            text_features=features,
         )
         model = models["baseline" if mode == "no_language" else "language"]
+        extra = (
+            {"vision_encoder": encoder.vision}
+            if encoder is not None and mode != "no_language"
+            else {}
+        )
         row = evaluate_episode(
             {**config, "env": {"id": normal["id"], "config": settings}},
             seed,
             (model, normalizer),
             instruction_source=rollout,
             prepare_env=setup,
+            **extra,
         )
         if reason is not None and (
             row["instruction_reason"] != reason or row["input_instruction"] != Instruction.KEEP_LANE
@@ -275,12 +314,24 @@ def main() -> None:
         seed: {role: compute_file_sha256(path) for role, path in pair.items()}
         for seed, pair in paths.items()
     }
+    embedding_provenances = [
+        torch.load(pair["language"], map_location="cpu", weights_only=True).get(
+            "embedding_provenance"
+        )
+        for pair in paths.values()
+    ]
+    extra_provenance = {}
+    if any(item is not None for item in embedding_provenances):
+        if any(item != embedding_provenances[0] for item in embedding_provenances):
+            raise ValueError("Checkpoints do not share the same embedding_provenance")
+        extra_provenance["embedding_provenance"] = embedding_provenances[0]
     save_run_config(
         {
             **config,
             "section": args.section,
             "split_sha256": split_hash,
             "checkpoint_sha256": provenance,
+            **extra_provenance,
         },
         output,
         repo_dir=REPO,
@@ -295,11 +346,20 @@ def main() -> None:
         ]
         (output / "training.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     if args.section in ("closed", "all"):
-        write_rows(output / "episodes.csv", closed_loop_rows(paths, config, normalizer, env_seeds))
         write_rows(
-            output / "invalid_probes.csv",
-            closed_loop_rows(paths, config, normalizer, env_seeds, probes=True),
+            output / "episodes.csv",
+            closed_loop_rows(paths, config, normalizer, env_seeds, data_root=root),
         )
+        probe_checkpoint = torch.load(
+            paths[config["closed_loop"]["checkpoint_seed"]]["language"],
+            map_location="cpu",
+            weights_only=True,
+        )
+        if not probe_checkpoint["model_config"]["model"].get("text_embedding_dim"):
+            write_rows(
+                output / "invalid_probes.csv",
+                closed_loop_rows(paths, config, normalizer, env_seeds, probes=True, data_root=root),
+            )
     elapsed = perf_counter() - started
     (output / "wall_clock_seconds.txt").write_text(f"{elapsed:.6f}\n", encoding="utf-8")
     print(f"Completed {args.section} evaluation in {elapsed:.2f}s", flush=True)

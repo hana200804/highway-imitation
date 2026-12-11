@@ -17,6 +17,7 @@ from hwil.dataset import Normalizer, compute_file_sha256, load_dataset_metadata
 from hwil.eval import evaluate_episode, held_out_seeds, load_eval_config
 from hwil.eval_report import DISPLAY_NAMES, POLICIES, write_report
 from hwil.pixels import PIXEL_POLICY_TYPES
+from hwil.pretrained import FrozenSiglip
 from hwil.train import load_checkpoint
 
 REPO_DIR = Path(__file__).resolve().parents[1]
@@ -65,19 +66,40 @@ def _validate_checkpoints(
 
 
 @cache
-def _load_policy(path: Path) -> tuple[torch.nn.Module, Normalizer]:
+def _load_policy(path: Path) -> tuple[torch.nn.Module, Normalizer, Config]:
     model, checkpoint = load_checkpoint(path)
-    return model, Normalizer.from_dict(checkpoint["normalization_stats"])
+    return model, Normalizer.from_dict(checkpoint["normalization_stats"]), checkpoint["run_config"]
+
+
+@cache
+def _vision_encoder(model_id: str, revision: str, precision: str, device: str) -> FrozenSiglip:
+    return FrozenSiglip(
+        {"model_id": model_id, "revision": revision, "precision": precision}, device
+    )
 
 
 def _run_job(config: Config, data_root: Path, job: Job) -> Config:
     traffic, policy, training_seed, seed = job
     env = config["traffic_envs"][traffic]
     learned = None
+    encoder = None
     if training_seed is not None:
         env = {**env, "config": {**env["config"], "action": config["learned_action"]}}
-        learned = _load_policy(_checkpoint_path(config, data_root, policy, training_seed))
-    metrics = evaluate_episode({**config, "env": env}, seed, learned)
+        model, normalizer, run = _load_policy(
+            _checkpoint_path(config, data_root, policy, training_seed)
+        )
+        learned = model, normalizer
+        if run.get("model", {}).get("vision_embedding_dim"):
+            settings = run["pretrained"]
+            encoder = _vision_encoder(
+                settings["model_id"],
+                settings["revision"],
+                settings["precision"],
+                config["evaluation"]["pretrained_device"],
+            )
+    metrics = evaluate_episode(
+        {**config, "env": env}, seed, learned, vision_encoder=encoder.vision if encoder else None
+    )
     return {
         "traffic": traffic,
         "policy": policy,
@@ -101,6 +123,7 @@ def _run_jobs(config: Config, data_root: Path, jobs: list[Job]) -> Iterator[Conf
             yield from map(run, jobs)
         finally:
             _load_policy.cache_clear()
+            _vision_encoder.cache_clear()
             torch.set_num_threads(previous_threads)
         return
     if "forkserver" in mp.get_all_start_methods():

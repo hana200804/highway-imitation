@@ -114,9 +114,11 @@ class LearnedDriver:
         model: nn.Module,
         normalizer: Normalizer,
         instruction_source: InstructionSource | None = None,
+        vision_encoder: Callable[[np.ndarray], Tensor] | None = None,
     ) -> None:
         self.model = model
         self.instruction_source = instruction_source
+        self.vision_encoder = vision_encoder
         self.normalizer = normalizer
         self.history_frames = config["sequence"]["history_frames"]
         self.history: deque[WorldFrame] = deque(maxlen=self.history_frames)
@@ -126,6 +128,12 @@ class LearnedDriver:
             if observation.get("type") == "GrayscaleObservation"
             else None
         )
+        self.vision_history: deque[Tensor] = deque(maxlen=self.history_frames)
+        needs_vision = isinstance(model, PixelPolicy) and model.vision_embedding_dim is not None
+        if needs_vision != (vision_encoder is not None) or (
+            needs_vision and self.pixel_history is None
+        ):
+            raise ValueError("Frozen vision rollouts require grayscale frames and a frame encoder")
         self.neighbors = config["data"]["neighbors"]
         self.controller = PurePursuitController.from_config(config)
         self.safety = SafetyLayer.from_config(config)
@@ -150,12 +158,20 @@ class LearnedDriver:
         if step > 1:
             if observation is None:
                 raise ValueError("Pixel evaluation requires the previous step's observation")
-            self.pixel_history.append(latest_pixel_frame(observation))
+            frame = latest_pixel_frame(observation)
+            self.pixel_history.append(frame)
+            if self.vision_encoder is not None:
+                self.vision_history.append(self.vision_encoder(frame[None])[0])
         if len(self.pixel_history) < self.history_frames:
             return None
-        frames = np.stack(self.pixel_history)
-        history = build_pixel_history(frames, t=len(frames) - 1, history_frames=self.history_frames)
-        batch = {"pixels": torch.from_numpy(history).unsqueeze(0)}
+        if self.vision_encoder is not None:
+            batch = {"vision_features": torch.stack(list(self.vision_history)).unsqueeze(0)}
+        else:
+            frames = np.stack(self.pixel_history)
+            history = build_pixel_history(
+                frames, t=len(frames) - 1, history_frames=self.history_frames
+            )
+            batch = {"pixels": torch.from_numpy(history).unsqueeze(0)}
         if isinstance(self.model, PixelPolicy) and self.model.use_ego_speed:
             # The current vehicle state is aligned with the most recent post-step image.
             batch["ego_speed"] = torch.tensor([[env.vehicle.speed]], dtype=torch.float32)
@@ -337,6 +353,7 @@ def evaluate_episode(
     policy: tuple[nn.Module, Normalizer] | None = None,
     *,
     instruction_source: InstructionSource | None = None,
+    vision_encoder: Callable[[np.ndarray], Tensor] | None = None,
     prepare_env: Callable[[AbstractEnv], None] | None = None,
     hook: RolloutHook | None = None,
     step_callback: StepCallback | None = None,
@@ -347,7 +364,11 @@ def evaluate_episode(
     settings = config["env"]
     if instruction_source is not None and policy is None:
         raise ValueError("An instruction source requires a learned policy")
-    driver = LearnedDriver(config, *policy, instruction_source) if policy is not None else None
+    driver = (
+        LearnedDriver(config, *policy, instruction_source, vision_encoder)
+        if policy is not None
+        else None
+    )
     if hook is not None and driver is None:
         raise ValueError("A rollout hook requires a learned policy")
     dt = config["sequence"]["dt"]

@@ -162,11 +162,24 @@ class PixelPolicy(nn.Module):
         language: bool = False,
         instruction_vocab_size: int | None = None,
         instruction_max_length: int | None = None,
+        vision_embedding_dim: int | None = None,
+        text_embedding_dim: int | None = None,
     ) -> None:
         super().__init__()
         self.prediction_steps = prediction_steps
         self.use_ego_speed = use_ego_speed
-        self.encoder = PixelHistoryEncoder(history_frames=history_frames, d_model=d_model)
+        self.history_frames = history_frames
+        self.vision_embedding_dim = vision_embedding_dim
+        self.text_embedding_dim = text_embedding_dim
+        self.encoder = (
+            PixelHistoryEncoder(history_frames=history_frames, d_model=d_model)
+            if vision_embedding_dim is None
+            else nn.Sequential(
+                nn.Flatten(start_dim=1),
+                nn.Linear(history_frames * vision_embedding_dim, d_model),
+                nn.ReLU(),
+            )
+        )
         self.waypoint_head = nn.Linear(
             d_model + int(use_ego_speed), prediction_steps * _WAYPOINT_COORDINATES
         )
@@ -174,13 +187,17 @@ class PixelPolicy(nn.Module):
             self.register_buffer("ego_speed_mean", torch.tensor(0.0))
             self.register_buffer("ego_speed_std", torch.tensor(1.0))
         self.instruction_embedding = None
+        self.instruction_projection = None
         if language:
-            if not instruction_vocab_size or not instruction_max_length:
-                raise ValueError("Language conditioning requires tokenizer dimensions")
-            self.instruction_embedding = nn.Embedding(
-                instruction_vocab_size, d_model, padding_idx=WordTokenizer.PAD_ID
-            )
-            self.instruction_max_length = instruction_max_length
+            if text_embedding_dim is None:
+                if not instruction_vocab_size or not instruction_max_length:
+                    raise ValueError("Language conditioning requires tokenizer dimensions")
+                self.instruction_embedding = nn.Embedding(
+                    instruction_vocab_size, d_model, padding_idx=WordTokenizer.PAD_ID
+                )
+                self.instruction_max_length = instruction_max_length
+            else:
+                self.instruction_projection = nn.Linear(text_embedding_dim, d_model)
             self.instruction_fusion = nn.Sequential(
                 nn.Linear(self.waypoint_head.in_features + d_model, self.waypoint_head.in_features),
                 nn.ReLU(),
@@ -196,9 +213,15 @@ class PixelPolicy(nn.Module):
         self.ego_speed_std.copy_(std.clamp_min(std_floor))
 
     def forward(self, batch: Mapping[str, Tensor]) -> Tensor:
-        frames = batch.get("pixels")
+        frame_key = "pixels" if self.vision_embedding_dim is None else "vision_features"
+        frames = batch.get(frame_key)
         if frames is None:
-            raise ValueError("PixelPolicy requires a pixels history in the batch")
+            raise ValueError(f"PixelPolicy requires {frame_key} in the batch")
+        if self.vision_embedding_dim is not None and frames.shape[1:] != (
+            self.history_frames,
+            self.vision_embedding_dim,
+        ):
+            raise ValueError("Vision features must have shape (B, K, D)")
         embedding = self.encoder(frames)
         if self.use_ego_speed:
             speed = batch.get("ego_speed")
@@ -206,7 +229,10 @@ class PixelPolicy(nn.Module):
                 raise ValueError("PixelPolicy requires current ego_speed with shape (B, 1)")
             normalized = (speed.to(embedding) - self.ego_speed_mean) / self.ego_speed_std
             embedding = torch.cat((embedding, normalized), dim=-1)
-        if self.instruction_embedding is not None:
+        instruction = None
+        if self.instruction_projection is not None:
+            instruction = self.instruction_projection(batch["instr_features"])
+        elif self.instruction_embedding is not None:
             tokens = batch["instr_tokens"]
             mask = batch["instr_mask"]
             instruction_shape = (len(frames), self.instruction_max_length)
@@ -214,6 +240,7 @@ class PixelPolicy(nn.Module):
                 raise ValueError("Instruction shape must match the image batch and tokenizer")
             words = self.instruction_embedding(tokens).masked_fill(~mask[..., None], 0.0)
             instruction = words.sum(dim=1) / mask.sum(dim=1, keepdim=True).clamp_min(1)
+        if instruction is not None:
             embedding = self.instruction_fusion(torch.cat((embedding, instruction), dim=-1))
         predictions = self.waypoint_head(embedding)
         return predictions.unflatten(-1, (self.prediction_steps, _WAYPOINT_COORDINATES))
