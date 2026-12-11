@@ -64,8 +64,8 @@ McNemar chính xác chỉ dùng các cặp có kết quả khác nhau giữa hai
 Toàn bộ 50 cặp `SPEED_UP` từ seed 0 và 1 đều là (0, 0), nên phép thử cộng
 gộp dùng đúng 17 cặp chỉ B hoàn tất và 0 cặp chỉ A hoàn tất của seed 2.
 Vì vậy p cộng gộp (1,53 × 10⁻⁵) bằng p của riêng seed 2. Kết quả thể hiện
-chênh lệch trong một trên ba seed huấn luyện. Khả năng lặp lại qua các seed
-huấn luyện còn chờ phép thử đăng ký trước bên dưới.
+chênh lệch trong một trên ba seed huấn luyện.
+[Kết quả trên ba seed mới](#kết-quả-phép-thử-lặp-lại)
 
 `LANE_RIGHT` tăng từ 11/60 lên 30/60 dù tập bổ sung chỉ có cửa sổ `SPEED_UP`.
 Fallback trong nhóm `SPEED_UP` tăng từ 503/1.816 lên 528/1.808 lượt kiểm tra
@@ -199,3 +199,49 @@ done
     --control original --candidate with_gap --seed-start 100000 --episodes 100 --training-seeds 3 4 5
 rsync -rt --omit-dir-times "$r/" "$exp26/replication-seeds-3-5/"
 ```
+
+## Kết quả phép thử lặp lại
+
+**Tiêu chí đăng ký trước yêu cầu B vượt A ở ít nhất 2/3 seed mới.
+Kết quả là 0/3.** Cả hai arm đều hoàn tất 0/75 lượt `SPEED_UP`, với
+0 cặp bất đồng và McNemar hai phía p = 1. Mỗi arm có 6/75 va chạm
+trong nhóm tăng tốc. Trên toàn bộ kịch bản, va chạm giảm từ 28/300
+ở A xuống 25/300 ở B, còn số lượt hoàn tất giữ ở 149/300.
+
+| Seed | Nhóm | A chấp nhận | A hoàn tất | A va chạm | B chấp nhận | B hoàn tất | B va chạm |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 3 | `SPEED_UP` | 25 | 0 | 2 | 25 | 0 | 3 |
+| 3 | Toàn bộ | 100 | 49 | 11 | 100 | 59 | 10 |
+| 4 | `SPEED_UP` | 25 | 0 | 1 | 25 | 0 | 1 |
+| 4 | Toàn bộ | 100 | 40 | 7 | 100 | 42 | 7 |
+| 5 | `SPEED_UP` | 25 | 0 | 3 | 25 | 0 | 2 |
+| 5 | Toàn bộ | 100 | 60 | 10 | 100 | 48 | 8 |
+
+| Nhóm gộp ba seed | Hoàn tất A → B | Va chạm A → B | Quãng đường TB (m) A → B | Bước fallback / lượt kiểm tra A → B |
+|---|---:|---:|---:|---:|
+| `KEEP_LANE` | 54/60 → 54/60 | 6 → 6 | 141,37 → 139,87 | 93/1.426 → 127/1.421 |
+| `LANE_LEFT` | 12/45 → 9/45 | 5 → 4 | 133,93 → 135,46 | 508/1.087 → 558/1.102 |
+| `LANE_RIGHT` | 23/60 → 26/60 | 11 → 9 | 125,08 → 125,52 | 663/1.355 → 720/1.372 |
+| `SPEED_UP` | 0/75 → 0/75 | 6 → 6 | 138,77 → 138,55 | 770/1.812 → 764/1.818 |
+| `SLOW_DOWN` | 60/60 → 60/60 | 0 → 0 | 137,28 → 138,51 | 441/1.500 → 303/1.500 |
+| Toàn bộ | 149/300 → 149/300 | 28 → 25 | 135,53 → 135,74 | 2.475/7.180 → 2.472/7.213 |
+
+Mức tăng 17/25 ở seed 2 của lượt đầu chỉ xuất hiện ở một trong sáu seed
+đã đo theo thiết kế này. Phép thử lặp lại cho thấy bổ sung các cửa sổ gần
+25 m/s chưa tạo ra mức tăng hoàn tất có thể lặp lại qua seed.
+
+Colab CPU High-RAM chạy tại `60f71b5`. Từ bắt đầu khôi phục dữ liệu
+đến khi tạo báo cáo mất 8.027 s. Ba seed chạy song song, nên không cộng
+thời gian theo hàng để tính tổng thời gian thực.
+
+| Seed | Train EXP-23 (s) | Train EXP-24 (s) | Fine-tune A và B (s) | Closed-loop A (s) | Closed-loop B (s) |
+|---:|---:|---:|---:|---:|---:|
+| 3 | 3.033 | 4.399 | 24 | 266 | 266 |
+| 4 | 3.626 | 2.471 | 26 | 299 | 269 |
+| 5 | 2.713 | 2.944 | 30 | 374 | 295 |
+
+Drive lưu hiện vật tại `MyDrive/hwil-phase13-exp26/replication-seeds-3-5/`.
+SHA-256 của `exp26-replication-colab.tgz` là
+`cfe6c020e8739f7c3e288309496a8090b6c7bb30942c555eb908751dc59131ad`.
+CSV tính lại từ 600 episode khớp từng byte với bản Colab.
+[CSV ghép cặp theo seed và lớp](../results/speedup_data_replication_seeds_3_5.csv)
