@@ -95,11 +95,25 @@ Thời gian dưới đây gồm nạp encoder, mã hóa và ghi cache cục bộ
 | Ảnh | 1531.0537632580001 | `d8f96e5a99ab66fcf855ffedf9ca0e06e580535db6f502a154d7921eaef29564` |
 
 Lượt đo chính chạy tại `a7346a4` trong 2.815 s, từ lúc khởi chạy
-đến khi tạo báo cáo. Runtime Colab T4 huấn luyện T trên GPU và V trên CPU.
+đến khi tạo báo cáo. Runtime Colab T4 huấn luyện T trên GPU và V trên CPU,
+với `SDL_VIDEODRIVER=offscreen` (`display_driver` là `offscreen`, thiết lập
+trong `run-exp28-verified.sh`; `eval_language.py` không ghi trường
+`display_driver` vào `config.yaml`).
 Sau khi đối chiếu metadata với split, cấu hình nhãn và metadata ảnh, lượt
 này dùng lại hai cache trên Drive với tên `text_float16.npz` và
 `vision_float16.npz`. SHA-256 vẫn khớp bảng trên. Cả sáu checkpoint
 được huấn luyện lại tại `a7346a4` và ghi nguồn gốc của embedding.
+
+SHA-256 của ba checkpoint `best.pt` nhánh T (và đối chứng EXP-23) đọc từ
+`eval/language_v2-pixels_open_20261211T003632657004Z/config.yaml` trong
+`exp28-colab-a7346a4.tgz` (gói lưu trữ này không chứa tệp trọng số `.pt`
+hay hash của ba checkpoint nhánh V do V dừng ở open-loop):
+
+| Seed | Checkpoint nhánh T (`best.pt`) | Tham chiếu EXP-23 (`baseline`) |
+|---:|---|---|
+| 0 | `15ca483c7c50010f623c50855eec1ae6a11df96e2d929ad6a97c108c6db59511` | `44e129585f9d1f1f9464bed3b094486cd58b7a4a88651c1950871e2e8427bad4` |
+| 1 | `8f11cd41be6a8a06272b0d5b781c37243307653f319545dda8797940ffcbe2c0` | `78903f887bb821ac974ad590056763a558a39cc918723db1537455865dccf673` |
+| 2 | `e075ec5c6df8b0ec7898174ba95a12381bcf438d78dab1bd0d709fbe304408cf` | `4f9603b47a4eaec17b76fa05908fb698cbf25557d2e56a2e530974fa9bd0aae0` |
 
 ## Kết quả nhánh ảnh V
 
@@ -120,7 +134,8 @@ Với lệnh đúng, T hoàn tất 27/80 thao tác, so với 20/80 với lệnh 
 nhiên và 7/80 với lệnh rỗng. McNemar chính xác hai phía cho kết quả
 p = 0,015625 với lệnh ngẫu nhiên (7 cặp chỉ T đúng hoàn tất, 0 cặp
 chiều ngược lại) và p = 0,0000019073486328125 với lệnh rỗng (20 và 0).
-T đạt cả hai tiêu chí đã định trên các cách diễn đạt giữ lại.
+Như vậy tiêu chí đăng ký trước **đạt về mặt kỹ thuật**, nhưng kết quả bị
+nhiễu nặng bởi phanh dự phòng của `SafetyLayer` (chi tiết ở dưới).
 EXP-24 với bộ phân tích chuẩn hóa theo luật hoàn tất 32/80.
 
 | Chế độ | Hoàn tất thao tác | Va chạm trong nhóm thao tác | Fallback / lượt kiểm tra trong nhóm thao tác | Va chạm toàn bộ | Fallback / lượt kiểm tra toàn bộ |
@@ -138,19 +153,44 @@ EXP-24 với bộ phân tích chuẩn hóa theo luật hoàn tất 32/80.
 | `SPEED_UP` | 0/25 | 0/25 | 0/25 | 0/25 |
 | `SLOW_DOWN` | 20/20 | 20/20 | 7/20 | 13/20 |
 
-Toàn bộ 7 cặp chênh lệch so với lệnh ngẫu nhiên thuộc `LANE_LEFT`.
-Ở chế độ đúng, fallback chiếm 2.040/2.400 lượt kiểm tra, so với
-559/2.394 ở EXP-24. Kết quả hỗ trợ khả năng dùng embedding của câu
-nguyên văn trên tập cách diễn đạt đã giữ lại, với mức hoàn tất thấp
-hơn EXP-24 và tỷ lệ fallback cao. Kết luận closed-loop dựa trên
-checkpoint seed 0 và mật độ `normal`.
+### Nhiễu do phanh dự phòng `SafetyLayer` và dịch phân phối trên câu giữ lại
 
-| Chế độ | Test ADE toàn bộ (m) | Test ADE nhóm thao tác (m) |
-|---|---:|---:|
-| Đúng | 0,30459 ± 0,00864 | 0,79209 ± 0,02340 |
-| Ngẫu nhiên | 1,12096 ± 0,05641 | 1,71007 ± 0,03424 |
-| Rỗng | 0,14601 ± 0,00267 | 1,13943 ± 0,00314 |
-| Không dùng ngôn ngữ (EXP-23) | 0,14161 ± 0,00099 | 1,20645 ± 0,02442 |
+- **Phanh dự phòng tự thỏa mãn `SLOW_DOWN`:** Ở chế độ lệnh đúng, `SafetyLayer`
+  kích hoạt fallback **100%** trên `KEEP_LANE` (`500/500`) và `SPEED_UP`
+  (`611/611`), và `344/500` (`68,80%`) trên `SLOW_DOWN` (toàn tập `2.040/2.400`,
+  tức `85,00%`, so với `559/2.394` ở EXP-24). Vì `SafetyLayer` phanh dự phòng ở
+  mức `-2 m/s²`, việc phanh này tự động làm giảm tốc độ và thỏa mãn điều kiện
+  hoàn tất của `SLOW_DOWN` (cả chế độ lệnh ngẫu nhiên cũng có fallback
+  `474/492` trên `SLOW_DOWN` và đạt `20/20`).
+- **Khoảng cách so với lệnh rỗng bị nhiễu nặng:** Trong `20` cặp T đúng thắng
+  lệnh rỗng (`27/80` vs `7/80`, `p = 0,0000019073486328125`), có tới **13 cặp**
+  đến từ `SLOW_DOWN` (`20/20` vs `7/20`), nơi chế độ rỗng kích hoạt fallback
+  thấp hơn hẳn (`480/2.386` = `20,12%` toàn tập; `104/495` trên `SLOW_DOWN`).
+  Do đó mức ý nghĩa `p = 1,9073486328125 × 10⁻⁶` trước lệnh rỗng chủ yếu phản
+  ánh chênh lệch phanh của `SafetyLayer`, không phải khả năng làm theo lệnh.
+- **Bằng chứng tổng quát hóa sạch hẹp hơn nhiều:** Khi so với lệnh ngẫu nhiên
+  (vốn cũng có tỷ lệ fallback rất cao `2.083/2.365`), toàn bộ `7` cặp thắng đều
+  nằm ở `LANE_LEFT` (`7/15` vs `0/15`, McNemar `p = 0,015625`).
+- **Dịch phân phối open-loop giải thích tỷ lệ từ chối 85%:** Ở chế độ lệnh đúng,
+  ADE open-loop tăng khoảng **3 lần** từ tập `val` (dùng câu train) sang tập
+  `test` (dùng câu giữ lại): toàn tập tăng từ **`0,09977 ± 0,00197 m`** lên
+  **`0,30459 ± 0,00864 m`**, còn `KEEP_LANE` tăng từ **`0,06582 ± 0,00183 m`**
+  lên **`0,27043 ± 0,01071 m`** (trong khi chế độ rỗng gần như không đổi:
+  `0,14472 m` trên `val` và `0,14601 m` trên `test`). Sai lệch đầu ra khi gặp
+  câu giữ lại khiến `SafetyLayer` từ chối `85,00%` bước dự đoán.
+
+**Kết luận nhánh T:** Tiêu chí đăng ký trước đạt về mặt kỹ thuật, nhưng bài
+toán tổng quát hóa câu nguyên văn với encoder văn bản SigLIP cố định **chưa
+được giải quyết**; phần lớn chênh lệch trước lệnh rỗng đến từ phanh dự phòng
+của `SafetyLayer`, còn tín hiệu sạch chỉ giới hạn ở `LANE_LEFT` (`7/15` vs
+`0/15`) trên checkpoint seed 0 ở mật độ `normal`.
+
+| Chế độ | Val ADE toàn bộ (m) | Test ADE toàn bộ (m) | Val ADE `KEEP_LANE` (m) | Test ADE `KEEP_LANE` (m) | Test ADE nhóm thao tác (m) |
+|---|---:|---:|---:|---:|---:|
+| Đúng | 0,09977 ± 0,00197 | 0,30459 ± 0,00864 | 0,06582 ± 0,00183 | 0,27043 ± 0,01071 | 0,79209 ± 0,02340 |
+| Ngẫu nhiên | 1,18470 ± 0,02377 | 1,12096 ± 0,05641 | 1,14521 ± 0,02409 | 1,07967 ± 0,05804 | 1,71007 ± 0,03424 |
+| Rỗng | 0,14472 ± 0,00220 | 0,14601 ± 0,00267 | 0,07387 ± 0,00275 | 0,07639 ± 0,00298 | 1,13943 ± 0,00314 |
+| Không dùng ngôn ngữ (EXP-23) | 0,13992 ± 0,00113 | 0,14161 ± 0,00099 | 0,06474 ± 0,00057 | 0,06698 ± 0,00084 | 1,20645 ± 0,02442 |
 
 Thời gian huấn luyện T lần lượt là 253,763 s, 467,930 s và 305,957 s
 cho seed 0–2. Đánh giá open-loop mất 36,554 s và closed-loop mất
