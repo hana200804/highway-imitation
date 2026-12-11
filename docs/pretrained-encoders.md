@@ -93,3 +93,71 @@ Thời gian dưới đây gồm nạp encoder, mã hóa và ghi cache cục bộ
 |---|---:|---|
 | Văn bản | 30.93252022599995 | `c0bb2df380cad38b315d28a2d320ccd0ce9aa93e9490de6ce62f5c273b6fb58d` |
 | Ảnh | 1531.0537632580001 | `d8f96e5a99ab66fcf855ffedf9ca0e06e580535db6f502a154d7921eaef29564` |
+
+Lượt đo chính chạy tại `a7346a4` trong 2.815 s, từ lúc khởi chạy
+đến khi tạo báo cáo. Runtime Colab T4 huấn luyện T trên GPU và V trên CPU.
+Sau khi đối chiếu metadata với split, cấu hình nhãn và metadata ảnh, lượt
+này dùng lại hai cache trên Drive với tên `text_float16.npz` và
+`vision_float16.npz`. SHA-256 vẫn khớp bảng trên. Cả sáu checkpoint
+được huấn luyện lại tại `a7346a4` và ghi nguồn gốc của embedding.
+
+## Kết quả nhánh ảnh V
+
+| Seed | Test ADE (m) | Test FDE (m) | Thời gian huấn luyện (s) |
+|---:|---:|---:|---:|
+| 0 | 0,19094 | 0,41734 | 150,821 |
+| 1 | 0,15937 | 0,34236 | 370,332 |
+| 2 | 0,20148 | 0,41935 | 116,335 |
+
+Test ADE trung bình ± độ lệch chuẩn là 0,18393 ± 0,02191 m,
+cao hơn ngưỡng EXP-23 là 0,14160644024513125 m. Theo thiết kế, V dừng
+ở open-loop và phép thử V+T được bỏ qua.
+[CSV nhánh ảnh](../results/pretrained_vision_v1.csv)
+
+## Kết quả nhánh văn bản T
+
+Với lệnh đúng, T hoàn tất 27/80 thao tác, so với 20/80 với lệnh ngẫu
+nhiên và 7/80 với lệnh rỗng. McNemar chính xác hai phía cho kết quả
+p = 0,015625 với lệnh ngẫu nhiên (7 cặp chỉ T đúng hoàn tất, 0 cặp
+chiều ngược lại) và p = 0,0000019073486328125 với lệnh rỗng (20 và 0).
+T đạt cả hai tiêu chí đã định trên các cách diễn đạt giữ lại.
+EXP-24 với bộ phân tích chuẩn hóa theo luật hoàn tất 32/80.
+
+| Chế độ | Hoàn tất thao tác | Va chạm trong nhóm thao tác | Fallback / lượt kiểm tra trong nhóm thao tác | Va chạm toàn bộ | Fallback / lượt kiểm tra toàn bộ |
+|---|---:|---:|---:|---:|---:|
+| Đúng | 27/80 | 4/80 | 1.540/1.900 | 4/100 | 2.040/2.400 |
+| Ngẫu nhiên | 20/80 | 9/80 | 1.716/1.873 | 10/100 | 2.083/2.365 |
+| Rỗng | 7/80 | 10/80 | 385/1.911 | 12/100 | 480/2.386 |
+| Không dùng ngôn ngữ (EXP-23) | 13/80 | 7/80 | 216/1.777 | 9/100 | 256/2.223 |
+
+| Lớp lệnh | Đúng | Ngẫu nhiên | Rỗng | Không dùng ngôn ngữ |
+|---|---:|---:|---:|---:|
+| `KEEP_LANE` | 20/20 | 18/20 | 18/20 | 15/20 |
+| `LANE_LEFT` | 7/15 | 0/15 | 0/15 | 0/15 |
+| `LANE_RIGHT` | 0/20 | 0/20 | 0/20 | 0/20 |
+| `SPEED_UP` | 0/25 | 0/25 | 0/25 | 0/25 |
+| `SLOW_DOWN` | 20/20 | 20/20 | 7/20 | 13/20 |
+
+Toàn bộ 7 cặp chênh lệch so với lệnh ngẫu nhiên thuộc `LANE_LEFT`.
+Ở chế độ đúng, fallback chiếm 2.040/2.400 lượt kiểm tra, so với
+559/2.394 ở EXP-24. Kết quả hỗ trợ khả năng dùng embedding của câu
+nguyên văn trên tập cách diễn đạt đã giữ lại, với mức hoàn tất thấp
+hơn EXP-24 và tỷ lệ fallback cao. Kết luận closed-loop dựa trên
+checkpoint seed 0 và mật độ `normal`.
+
+| Chế độ | Test ADE toàn bộ (m) | Test ADE nhóm thao tác (m) |
+|---|---:|---:|
+| Đúng | 0,30459 ± 0,00864 | 0,79209 ± 0,02340 |
+| Ngẫu nhiên | 1,12096 ± 0,05641 | 1,71007 ± 0,03424 |
+| Rỗng | 0,14601 ± 0,00267 | 1,13943 ± 0,00314 |
+| Không dùng ngôn ngữ (EXP-23) | 0,14161 ± 0,00099 | 1,20645 ± 0,02442 |
+
+Thời gian huấn luyện T lần lượt là 253,763 s, 467,930 s và 305,957 s
+cho seed 0–2. Đánh giá open-loop mất 36,554 s và closed-loop mất
+930,941 s. CSV ghi số liệu từng lớp, chế độ và kiểm định ghép cặp.
+[CSV nhánh văn bản](../results/pretrained_text_v1.csv)
+
+Hai CSV tính lại từ hiện vật và khớp từng byte với bản Colab. Bản
+`exp28-colab-a7346a4.tgz` trên Drive tại
+`MyDrive/hwil-exp28/verified-a7346a4/` có SHA-256
+`711a67ba8bcfc3130860763783c16dac596713ae41c238706e39fbaf4f321afe`.
