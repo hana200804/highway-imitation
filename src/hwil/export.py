@@ -27,6 +27,7 @@ from hwil.controller import (
 )
 from hwil.dataset import (
     EGO_FEATURE_DIM,
+    EGO_SPEED_INDEX,
     NBR_FEATURE_DIM,
     Normalizer,
     build_window,
@@ -456,7 +457,7 @@ class Predictor:
         ):
             raise PredictionInputError(PredictionReason.INVALID_CLOCK, "now must be finite seconds")
         arrays = self._history_arrays(history)
-        speed = float(arrays["ego"][-1, 3])
+        speed = float(arrays["ego"][-1, EGO_SPEED_INDEX])
         times = arrays["t"].astype(np.float64, copy=False)
         if np.any(times[1:] <= times[:-1]):
             raise PredictionInputError(

@@ -1,6 +1,5 @@
 """Frozen SigLIP features and their dataset-bound caches."""
 
-import hashlib
 import json
 from collections.abc import Sequence
 from pathlib import Path
@@ -9,12 +8,9 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from hwil.config import Config
+from hwil.config import Config, compute_file_sha256
 
-
-def file_sha256(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+file_sha256 = compute_file_sha256
 
 
 def cache_path(config: Config, data_root: Path, modality: str) -> Path:

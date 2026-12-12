@@ -19,7 +19,7 @@ from highway_env import utils
 from highway_env.envs.common.action import ContinuousAction
 from highway_env.vehicle.kinematics import Vehicle
 
-from hwil.config import Config, load_config
+from hwil.config import Config, load_inherited_config
 
 DEFAULT_WHEELBASE_M = float(Vehicle.LENGTH)
 DEFAULT_MAX_SPEED_MPS = float(Vehicle.MAX_SPEED)
@@ -129,12 +129,7 @@ class ControllerConfig:
 
 def load_controller_config(path: str | Path) -> Config:
     """Load controller/safety settings, resolving ``extends`` if present."""
-    path = Path(path)
-    overrides = load_config(path)
-    extends = overrides.pop("extends", None)
-    if extends is None:
-        return overrides
-    return load_config(path.parent / extends, overrides=overrides)
+    return load_inherited_config(path)
 
 
 class PurePursuitController:

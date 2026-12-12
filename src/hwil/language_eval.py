@@ -67,6 +67,25 @@ def instruction_scene(env: AbstractEnv) -> tuple[EgoState, Scene]:
     )
 
 
+def select_feasible_request(
+    env: AbstractEnv,
+    preferred: int,
+    pools: Mapping[Instruction, Sequence[str]],
+    validator: InstructionValidator,
+    seed: int,
+) -> str:
+    """Pick the first scene-feasible instruction starting from ``preferred`` in class order."""
+    labels = tuple(Instruction)
+    ego, scene = instruction_scene(env)
+    rng = Random(seed)
+    for label in labels[preferred:] + labels[:preferred]:
+        text = sample_paraphrase(label, pools, rng)
+        decision = validator.assess(text, ego, scene)
+        if decision.accepted or decision.reason == Reason.INVALID_SCENE:
+            return text
+    raise ValueError("The held-out pool must have an accepted KEEP_LANE phrase")
+
+
 class InstructionRollout:
     """Submit one command on the first inference step and track its outcome."""
 

@@ -9,7 +9,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from random import Random
 from typing import Any
 
 import gymnasium as gym
@@ -21,19 +20,18 @@ from torch import Tensor, nn
 
 from hwil.config import Config
 from hwil.controller import PurePursuitController, to_env_action
-from hwil.dataset import Normalizer, compute_file_sha256
+from hwil.dataset import EGO_SPEED_INDEX, Normalizer, compute_file_sha256
 from hwil.eval import RolloutHook, StepObserver, StepTelemetry, evaluate_episode
 from hwil.language import (
     Instruction,
     InstructionValidator,
-    Reason,
     ValidatorConfig,
     WordTokenizer,
-    sample_paraphrase,
 )
-from hwil.language_eval import InstructionRollout, instruction_scene
+from hwil.language_eval import InstructionRollout, select_feasible_request
 from hwil.pixels import build_pixel_history, latest_pixel_frame
 from hwil.safety import SafetyConfig
+from hwil.split import episode_file
 from hwil.transforms import world_to_ego
 
 
@@ -80,25 +78,6 @@ class TracingInstructionSource:
 
     def metrics(self) -> Config:
         return self.inner.metrics()
-
-
-def select_feasible_request(
-    env: AbstractEnv,
-    preferred: int,
-    pools: Mapping[Instruction, Sequence[str]],
-    validator: InstructionValidator,
-    seed: int,
-) -> str:
-    """Mirror scripts/eval_language.py:choose_request without importing scripts."""
-    labels = tuple(Instruction)
-    ego, scene = instruction_scene(env)
-    rng = Random(seed)
-    for label in labels[preferred:] + labels[:preferred]:
-        text = sample_paraphrase(label, pools, rng)
-        decision = validator.assess(text, ego, scene)
-        if decision.accepted or decision.reason == Reason.INVALID_SCENE:
-            return text
-    raise ValueError("The held-out pool must have an accepted KEEP_LANE phrase")
 
 
 def analyze_waypoints(
@@ -506,7 +485,7 @@ def summarize_train_split_geometry(
 
     ep_data: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     for ep in np.unique(ep_ids):
-        with np.load(dataset_dir / f"episode_{int(ep):06d}.npz", allow_pickle=False) as f:
+        with np.load(episode_file(dataset_dir, int(ep)), allow_pickle=False) as f:
             ep_data[int(ep)] = (f["ego"].copy(), f["ego_lane_index"].copy())
 
     n = len(labels)
@@ -523,7 +502,7 @@ def summarize_train_split_geometry(
         pos0 = ego[t, :2]
         hdg0 = float(ego[t, 2])
         l0 = int(lanes[t])
-        anchor_speed[i] = float(ego[t, 3])
+        anchor_speed[i] = float(ego[t, EGO_SPEED_INDEX])
         anchor_hdg[i] = hdg0
         anchor_lane[i] = l0
         anchor_lat[i] = float(pos0[1]) - lane_width_m * l0
