@@ -1,4 +1,6 @@
-# Đánh giá lại hai thao tác yếu của EXP-24
+# EXP-25 — Đánh giá lại hai thao tác yếu của EXP-24
+
+## Mục tiêu
 
 EXP-24 chạy đúng lệnh đạt 0/20 lượt sang phải và 0/25 lượt tăng tốc với checkpoint
 seed 0. Tập train gốc có 1.726 cửa sổ sang phải và 1.960 cửa sổ tăng tốc trên tổng số
@@ -6,7 +8,7 @@ seed 0. Tập train gốc có 1.726 cửa sổ sang phải và 1.960 cửa sổ 
 có cải thiện hành vi closed-loop hay không. [Kết quả EXP-24](../results/language_pixels_v2.md) ·
 [Chẩn đoán và replay từng bước](exp24-maneuver-diagnostics.md)
 
-## Phương pháp
+## Thiết kế
 
 - **Baseline** dùng checkpoint EXP-24 gốc cho từng seed 0, 1 và 2.
 - **Matched** fine-tune từng checkpoint trên cùng 128 episode train gốc, chọn không
@@ -34,7 +36,9 @@ hai lớp gộp từ 19,6% lên 49,4%. Tần suất lớp của tập đánh gi�
 Khi chạy lại seed 0 bằng SDL `windows`, kết quả trùng báo cáo Colab của EXP-24
 trên 100 episode về lệnh được chọn, chỉ báo hoàn tất và chỉ báo va chạm.
 
-## Phạm vi tốc độ cho lệnh tăng tốc
+## Kết quả
+
+### Phạm vi tốc độ cho lệnh tăng tốc
 
 Đọc tốc độ ego ở mốc `t` của từng cửa sổ có nhãn `SPEED_UP` từ dữ liệu gốc.
 
@@ -48,7 +52,7 @@ Trong closed-loop, lệnh tăng tốc đến ở 25 m/s. Phép đo open-loop c�
 trên các cửa sổ tăng tốc ở dải tốc độ thấp hơn. Tăng trọng số có thể đổi tần suất
 nhìn thấy các cửa sổ đó, còn dải tốc độ vốn có của dữ liệu giữ nguyên.
 
-## Kết quả EXP-25
+### Kết quả closed-loop trên ba seed
 
 Hoàn tất 900 lượt closed-loop trên Windows CPU với SDL `windows`. Mỗi hàng tổng
 hợp ba checkpoint trên cùng 100 kịch bản. Tỷ lệ fallback dùng tổng số bước fallback
@@ -67,12 +71,20 @@ chia cho tổng số lượt kiểm tra waypoint. [CSV theo từng seed và lớ
 - **Tăng tốc:** Tất cả các checkpoint đều đạt 0/25. Targeted giảm fallback trong
   nhóm từ 37,14% xuống 28,97% và tăng quãng đường trung bình từ 138,28 m lên
   140,10 m. Va chạm là 5/75 so với 4/75 của matched.
-- Tăng trọng số gấp bốn trong phép thử này chưa cải thiện tỷ lệ hoàn tất của hai
-  thao tác mục tiêu. Mỗi seed dùng một lượt fine-tune ngắn và đánh giá ở một mật độ.
-  Các cặp môi trường được tái sử dụng qua các seed huấn luyện, nên số cộng gộp
-  ở đây là thống kê mô tả.
 
-## Nguồn gốc lượt chạy EXP-25
+## Kết luận
+
+Tăng trọng số gấp bốn trong phép thử này cho kết quả âm tính và chưa cải thiện tỷ
+lệ hoàn tất của hai thao tác mục tiêu (`LANE_RIGHT` giữ nguyên 28/60 với 5 thắng /
+5 thua; `SPEED_UP` giữ 0/75; va chạm toàn bộ tăng từ 21/300 lên 25/300). Dữ liệu
+cho thấy toàn bộ 1.960 cửa sổ train `SPEED_UP` có tốc độ đầu không quá 22,78 m/s
+(0 cửa sổ ≥ 24 m/s) trong khi đánh giá phát lệnh ở 25 m/s. Mỗi seed dùng một lượt
+fine-tune ngắn và đánh giá ở một mật độ; các cặp môi trường được tái sử dụng qua
+các seed huấn luyện, nên số cộng gộp ở đây là thống kê mô tả.
+
+## Tái lập
+
+### Nguồn gốc lượt chạy EXP-25
 
 EXP-25 chạy trên CPU của máy Windows cục bộ, với trình điều khiển SDL `windows`
 khi đánh giá. Các thí nghiệm tiếp theo từ EXP-26 chạy trên Colab. Lượt EXP-25 gốc
@@ -109,7 +121,7 @@ và khớp với config đã lưu của từng lượt đánh giá.
 | 2 | Targeted | `5f00d0506687d3f145501c21c5822bbfc317df7258feb1a6747ff797f0de05ff` |
 | 2 | Tham chiếu EXP-23 | `4f9603b47a4eaec17b76fa05908fb698cbf25557d2e56a2e530974fa9bd0aae0` |
 
-## Các lệnh PowerShell đã chạy
+### Các lệnh PowerShell đã chạy
 
 Các lệnh dưới đây được nhóm theo seed và dùng biến cho đường dẫn cục bộ.
 `$dataset` trỏ đến bộ dữ liệu `v2-pixels` đã khôi phục, `$exp24Runs` và

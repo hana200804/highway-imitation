@@ -75,27 +75,27 @@ Trong học bắt chước (*Imitation Learning*), mô hình học lái bằng c
 
 **Vì sao chọn IDM/MOBIL làm chuyên gia?**
 1. **Miễn phí, sẵn có và tái lập 100%:** có thể sinh hàng nghìn tập dữ liệu sạch trên CPU mà không cần vô-lăng hay người lái thật; đặc biệt ở **Phase 6 (DAgger)**, ta cần hỏi chuyên gia *"tại trạng thái mới này thì nên đi đâu tiếp?"* ngay trong vòng lặp mô phỏng — người thật không thể ngồi gán nhãn tự động từng bước như vậy, còn `IDMVehicle` làm được tức thì.
-2. **Đủ hành vi phi tầm thường:** kết hợp giữ tốc độ, phanh tránh va chạm và vượt xe đổi làn (như ở `seed=1`, xe tự chuyển từ làn `1` sang làn `0` ở `t=1.20s` rồi chuyển lại làn `1` ở `t=2.20s`).
+2. **Đủ hành vi phi tầm thường:** kết hợp giữ tốc độ, phanh tránh va chạm và vượt xe đổi làn (như ở `seed=1`, xe tự chuyển từ làn `1` sang làn `0` ở `t = 1,20 s` rồi chuyển lại làn `1` ở `t = 2,20 s`).
 3. **Trung thực về giới hạn:** IDM/MOBIL vẫn chỉ là bộ quy tắc xác định và đôi khi vẫn có thể gặp tình huống kẹt/va chạm trong giao thông dày đặc (đó là lý do Phase 2 sẽ phải lọc bỏ các `episode` mà chính chuyên gia gặp tai nạn).
 
-### 2.4. `simulation_frequency` (15 Hz) vs `policy_frequency` (5 Hz) và `dt = 0.2 s`
+### 2.4. `simulation_frequency` (15 Hz) vs `policy_frequency` (5 Hz) và `dt = 0,2 s`
 
 Người mới rất dễ nhầm hai tần số này trong mô phỏng vật lý:
 
 ```mermaid
 flowchart LR
-    S0["t = 0.00 s (Khung quan sát 0)"] --> P1["Bước vật lý 1 (+1/15 s)"]
+    S0["t = 0,00 s (Khung quan sát 0)"] --> P1["Bước vật lý 1 (+1/15 s)"]
     P1 --> P2["Bước vật lý 2 (+1/15 s)"]
-    P2 --> S1["t = 0.20 s (Bước vật lý 3 -> Khung quan sát 1)"]
+    P2 --> S1["t = 0,20 s (Bước vật lý 3 -> Khung quan sát 1)"]
 ```
 
-- **`simulation_frequency: 15` (Hz):** Tần số tích phân vật lý bên trong bộ mô phỏng. Cứ mỗi $\Delta t_{\text{physics}} = \frac{1}{15} \approx 0.0667$ giây, simulator cập nhật lại vị trí, vận tốc và kiểm tra va chạm của mọi xe. Nếu tần số này quá thấp, xe đi nhanh sẽ "nhảy cóc" xuyên qua nhau mà không phát hiện va chạm.
+- **`simulation_frequency: 15` (Hz):** Tần số tích phân vật lý bên trong bộ mô phỏng. Cứ mỗi $\Delta t_{\text{physics}} = \frac{1}{15} \approx 0,0667$ giây, simulator cập nhật lại vị trí, vận tốc và kiểm tra va chạm của mọi xe. Nếu tần số này quá thấp, xe đi nhanh sẽ "nhảy cóc" xuyên qua nhau mà không phát hiện va chạm.
 - **`policy_frequency: 5` (Hz):** Tần số mà mô hình AI nhận quan sát mới và ra quyết định (mỗi lần gọi `env.step()`). Mặc định của `highway-v0` chỉ là `1 Hz` (1 giây mới nhìn đường một lần — quá thưa để lái xe ở tốc độ ~20–25 m/s vì 1 giây xe đã trôi đi gần 25 mét!). Dự án tăng lên **`5 Hz`**, tức:
-  $$\text{dt} = \frac{1}{\text{policy\_frequency}} = \frac{1}{5} = 0.2\text{ giây}$$
+  $$\text{dt} = \frac{1}{\text{policy\_frequency}} = \frac{1}{5} = 0,2\text{ giây}$$
 - Mỗi lần gọi `env.step(...)`, simulator chạy ngầm $\frac{15}{5} = 3$ bước vật lý liên tiếp.
 - Với cấu hình chuỗi trong `base.yaml`:
-  - **`history_frames: 5` ($K=5$):** gồm 4 khung quá khứ + 1 khung hiện tại, cách đều `0.2 s` $\rightarrow$ nhìn lại **$4 \times 0.2 = 0.8$ giây** lịch sử chuyển động.
-  - **`prediction_steps: 10` ($N=10$):** dự đoán 10 `waypoint` kế tiếp cách đều `0.2 s` $\rightarrow$ hoạch định quỹ đạo **$10 \times 0.2 = 2.0$ giây** tương lai.
+  - **`history_frames: 5` ($K=5$):** gồm 4 khung quá khứ + 1 khung hiện tại, cách đều `0,2 s` $\rightarrow$ nhìn lại **$4 \times 0,2 = 0,8$ giây** lịch sử chuyển động.
+  - **`prediction_steps: 10` ($N=10$):** dự đoán 10 `waypoint` kế tiếp cách đều `0,2 s` $\rightarrow$ hoạch định quỹ đạo **$10 \times 0,2 = 2,0$ giây** tương lai.
 
 ### 2.5. `seed` và tính tái lập (Reproducibility)
 
@@ -149,7 +149,7 @@ Trong phỏng vấn kỹ thuật, nhà tuyển dụng hiếm khi chỉ hỏi *"b
 
 ### 3.4. Dùng `IDMVehicle.create_from(original)` để thay xe `ego`
 
-Khi kiểm tra mã nguồn thực tế của `highway-env==1.12.2` (ghi lại tại [`docs/api-notes.md`](../api-notes.md#L32-L43)), ta phát hiện một chi tiết cực kỳ quan trọng mà nếu chỉ đoán mò API sẽ viết sai:
+Khi kiểm tra mã nguồn thực tế của `highway-env==1.12.2` (ghi lại tại [`docs/api-notes.md`](../api-notes.md#chạy-ego-bằng-idmmobil)), ta phát hiện một chi tiết cực kỳ quan trọng mà nếu chỉ đoán mò API sẽ viết sai:
 
 1. Trong `highway-v0`, với `action.type = DiscreteMetaAction`, hàm `reset()` tạo xe `ego` thuộc lớp **`MDPVehicle`**, không phải `IDMVehicle` (`other_vehicles_type` chỉ áp dụng cho các xe xung quanh!). Nếu chỉ truyền lệnh `IDLE` cho `MDPVehicle`, xe `ego` sẽ cứ giữ nguyên tốc độ và làn hiện tại rồi tông thẳng vào đuôi xe chậm phía trước.
 2. **Tại sao không khởi tạo mới `IDMVehicle(env.road, ...)`?** Vì `wrapped.reset(seed=...)` vừa tính toán xong vị trí xuất phát, làn xuất phát, vận tốc ban đầu và khoảng cách an toàn `ego_spacing` cho xe `original`. Gọi **`IDMVehicle.create_from(original)`** ([`scripts/inspect_env.py`](../../scripts/inspect_env.py#L18-L25)) sao chép nguyên vẹn toàn bộ trạng thái vật lý ban đầu đó sang đối tượng `IDMVehicle` mới (với `enable_lane_change = True`, tức bật sẵn MOBIL).
@@ -201,12 +201,12 @@ Nhà tuyển dụng đánh giá rất cao ứng viên trung thực về những 
 - **Chuyện gì đã xảy ra?**
   Trong Phase 1, nhánh viết tài liệu tiếng Việt (`docs/01-vietnamese-docs`, gộp vào `feat/01-setup` ở merge commit `796a069`) được soạn song song với lúc xây dựng package. Do viết trước khi chốt code, `README.md` đã vẽ cây thư mục `src/hwil/` gồm các **thư mục con** (`config/`, `data/`, `models/`...) và ghi lệnh cài đặt là `uv pip install -e ".[dev]"` (bỏ sót `-r requirements.txt` và thiếu bước `ruff format --check .`). Trong khi đó, package thực tế sử dụng thiết kế **module phẳng** (`src/hwil/seeding.py`, `src/hwil/config.py`...) gọn nhẹ hơn nhiều.
 - **Cách sửa:**
-  Đối chiếu lại trực tiếp với cây thư mục thật và `.github/workflows/ci.yml`: sửa sơ đồ trong [`README.md`](../../README.md#L57-L78) sang đúng danh sách các tệp `.py` (thêm `seeding.py`), cập nhật lệnh cài đặt thành `uv pip install -r requirements.txt -e ".[dev]"` để người đọc cài đúng bộ 28 gói đã ghim, và bổ sung `ruff format --check .` cùng `.venv/bin/python scripts/inspect_env.py`.
+  Đối chiếu lại trực tiếp với cây thư mục thật và `.github/workflows/ci.yml`: sửa sơ đồ trong [`README.md`](../../README.md#cấu-trúc-repo) sang đúng danh sách các tệp `.py` (thêm `seeding.py`), cập nhật lệnh cài đặt thành `uv pip install -r requirements.txt -e ".[dev]"` để người đọc cài đúng bộ 28 gói đã ghim, và bổ sung `ruff format --check .` cùng `.venv/bin/python scripts/inspect_env.py`.
 
 ### 4.3. Hai điều chỉnh thực tế khác đáng chú ý trong quá trình dựng Phase 1
 
 - **Đổi `seed` cơ sở từ `42` sang `1` để bài smoke test thực sự kiểm chứng được MOBIL (`8122883`):**
-  Ở commit `7d7b8f3`, `configs/base.yaml` ban đầu đặt `seed: 42`. Khi viết [`scripts/inspect_env.py`](../../scripts/inspect_env.py) và [`tests/test_env_smoke.py`](../../tests/test_env_smoke.py) ở commit `8122883`, mục tiêu không chỉ là kiểm tra xe chạy thẳng mà phải xác nhận chuyên gia `IDMVehicle` **thực sự đổi làn bằng MOBIL** trong cửa sổ 20 bước ngắn ngủi (4.0 giây). Chuyển sang `seed: 1` tạo ra tình huống giao thông tất định mà xe `ego` đổi làn ngay ở bước 6 (`t = 1.20s`, từ làn `1` sang làn `0`), cho phép đặt khẳng định chặt `assert expert.lane_index != start_lane` trong smoke test.
+  Ở commit `7d7b8f3`, `configs/base.yaml` ban đầu đặt `seed: 42`. Khi viết [`scripts/inspect_env.py`](../../scripts/inspect_env.py) và [`tests/test_env_smoke.py`](../../tests/test_env_smoke.py) ở commit `8122883`, mục tiêu không chỉ là kiểm tra xe chạy thẳng mà phải xác nhận chuyên gia `IDMVehicle` **thực sự đổi làn bằng MOBIL** trong cửa sổ 20 bước ngắn ngủi (4,0 giây). Chuyển sang `seed: 1` tạo ra tình huống giao thông tất định mà xe `ego` đổi làn ngay ở bước 6 (`t = 1,20 s`, từ làn `1` sang làn `0`), cho phép đặt khẳng định chặt `assert expert.lane_index != start_lane` trong smoke test.
 - **Mở lại `results/` và chặn rác build cục bộ trong `.gitignore` (`95b9bae`):**
   Tệp `.gitignore` cũ có từ mẫu ban đầu đã chặn cả thư mục `results/` (kèm ghi chú cũ về Google Drive), nhưng lại thiếu `*.egg-info/`, `.pytest_cache/` và `.ruff_cache/` sinh ra khi cài editable package (`-e .`) và chạy kiểm thử. Commit `95b9bae` xoá `results/` khỏi danh sách bị chặn (để các phase sau commit được bảng số liệu và biểu đồ nhỏ) và bổ sung đầy đủ các mẫu thư mục đệm cục bộ.
 
@@ -221,14 +221,14 @@ Nhà tuyển dụng đánh giá rất cao ứng viên trung thực về những 
 **Câu trả lời mẫu:**
 > "Trên `highway-env==1.12.2` và `gymnasium==1.4.0` với môi trường `highway-v0`, em dùng quan sát `Kinematics` trả về tensor/mảng `float32` có shape **`(5, 5)`**, tương ứng với 5 xe (hàng đầu là xe `ego` ở tọa độ tuyệt đối, 4 hàng sau là tối đa 4 xe lân cận gần nhất tính cả phía sau nhờ `see_behind: true`, biểu diễn tương đối so với `ego` do `absolute: false`) nhân với 5 đặc trưng `[presence, x, y, vx, vy]` giữ nguyên đơn vị vật lý mét và m/s (`normalize: false`).
 >
-> Về tần số, mặc định của `highway-v0` chạy vật lý ở `simulation_frequency = 15 Hz` nhưng `policy_frequency` chỉ là **`1 Hz`** — nghĩa là mỗi giây mô hình mới quan sát và điều khiển một lần. Ở vận tốc cao tốc khoảng `20–25 m/s` (ví dụ ở `seed=1`, bước 1 xe chạy `24.492 m/s`), `1 giây` tương đương gần `25 mét` mù thông tin, quá thưa để phản ứng tránh va chạm hay bám quỹ đạo mượt. Vì vậy em giữ tần số vật lý ở **`15 Hz`** ($\Delta t_{\text{physics}} = 1/15 \approx 0.0667\text{ s}$) và nâng `policy_frequency` lên **`5 Hz`**, tức mỗi bước `env.step()` gộp đúng **3 bước vật lý** và cách nhau **`dt = 0.2 s`**. Với cửa sổ lịch sử $K=5$ khung và dự đoán $N=10$ bước, mô hình nhìn lại **`0.8 s`** quá khứ (từ $t - 0.8\text{ s}$ đến $t$) để dự đoán quỹ đạo **`2.0 s`** phía trước."
+> Về tần số, mặc định của `highway-v0` chạy vật lý ở `simulation_frequency = 15 Hz` nhưng `policy_frequency` chỉ là **`1 Hz`** — nghĩa là mỗi giây mô hình mới quan sát và điều khiển một lần. Ở vận tốc cao tốc khoảng `20–25 m/s` (ví dụ ở `seed=1`, bước 1 xe chạy `24,492 m/s`), `1 giây` tương đương gần `25 mét` mù thông tin, quá thưa để phản ứng tránh va chạm hay bám quỹ đạo mượt. Vì vậy em giữ tần số vật lý ở **`15 Hz`** ($\Delta t_{\text{physics}} = 1/15 \approx 0,0667\text{ s}$) và nâng `policy_frequency` lên **`5 Hz`**, tức mỗi bước `env.step()` gộp đúng **3 bước vật lý** và cách nhau **`dt = 0,2 s`**. Với cửa sổ lịch sử $K=5$ khung và dự đoán $N=10$ bước, mô hình nhìn lại **`0,8 s`** quá khứ (từ $t - 0,8\text{ s}$ đến $t$) để dự đoán quỹ đạo **`2,0 s`** phía trước."
 
 ### Câu 2: Trong `highway-v0`, các xe khác vốn đã chạy theo `IDMVehicle`, vậy tại sao bạn phải viết riêng hàm `install_idm_ego` để thu thập dữ liệu chuyên gia?
 
 **Câu trả lời mẫu:**
 > "Khi em đọc trực tiếp mã nguồn đã cài của `highway-env==1.12.2` thay vì đoán qua tài liệu, em thấy khóa `other_vehicles_type` chỉ quyết định lớp của các phương tiện xung quanh, còn xe `ego` được tạo dựa theo `action_type.vehicle_class`. Với `DiscreteMetaAction`, `reset()` sinh ra xe `ego` thuộc lớp **`MDPVehicle`** — lớp này chỉ đổi làn hoặc đổi tốc độ mục tiêu khi có lệnh rời rạc bên ngoài truyền vào, chứ không tự chạy thuật toán IDM/MOBIL.
 >
-> Để biến `ego` thành chuyên gia thực thụ mà không làm hỏng trạng thái khởi tạo ngẫu nhiên theo `seed`, ngay sau `reset(seed=...)`, hàm `install_idm_ego` gọi `IDMVehicle.create_from(original)` để sao chép nguyên vị trí, vận tốc, góc hướng và làn xuất phát sang một thực thể `IDMVehicle` (có `enable_lane_change=True`). Điểm mấu chốt là phải thay thế đối tượng ở **cả hai nơi**: trong danh sách `env.road.vehicles` (để vòng lặp vật lý `Road.act()` gọi `IDMVehicle.act()` tính gia tốc IDM và đổi làn MOBIL ở từng bước `1/15 s`) và gán vào thuộc tính `env.vehicle` (để setter của `AbstractEnv` cập nhật danh sách xe được điều khiển phục vụ trích xuất quan sát). Ở bài smoke test với `seed=1` khi truyền lệnh `IDLE`, xe xuất phát ở làn `('0', '1', 1)` với tốc độ `24.492 m/s` và tự động thực hiện chuyển sang làn `('0', '1', 0)` ngay tại bước thứ 6 (`t = 1.20 s`)."
+> Để biến `ego` thành chuyên gia thực thụ mà không làm hỏng trạng thái khởi tạo ngẫu nhiên theo `seed`, ngay sau `reset(seed=...)`, hàm `install_idm_ego` gọi `IDMVehicle.create_from(original)` để sao chép nguyên vị trí, vận tốc, góc hướng và làn xuất phát sang một thực thể `IDMVehicle` (có `enable_lane_change=True`). Điểm mấu chốt là phải thay thế đối tượng ở **cả hai nơi**: trong danh sách `env.road.vehicles` (để vòng lặp vật lý `Road.act()` gọi `IDMVehicle.act()` tính gia tốc IDM và đổi làn MOBIL ở từng bước `1/15 s`) và gán vào thuộc tính `env.vehicle` (để setter của `AbstractEnv` cập nhật danh sách xe được điều khiển phục vụ trích xuất quan sát). Ở bài smoke test với `seed=1` khi truyền lệnh `IDLE`, xe xuất phát ở làn `('0', '1', 1)` với tốc độ `24,492 m/s` và tự động thực hiện chuyển sang làn `('0', '1', 0)` ngay tại bước thứ 6 (`t = 1,20 s`)."
 
 ### Câu 3: Làm thế nào bạn đảm bảo một kết quả huấn luyện hay đánh giá trong repo có thể tái lập chính xác trên máy khác (và cả trên CI)?
 
@@ -242,10 +242,10 @@ Nhà tuyển dụng đánh giá rất cao ứng viên trung thực về những 
 ### Câu 4: Bộ kiểm thử ở Phase 1 hiện kiểm tra những gì, mất bao lâu trên CPU, và vì sao bạn tách nhãn `@pytest.mark.smoke`?
 
 **Câu trả lời mẫu:**
-> "Hiện tại Phase 1 có **7 bài kiểm thử** chạy xanh hoàn toàn trong khoảng **4.2 đến 7.1 giây** trên CPU tùy tải hệ thống (khi chạy độc lập thường khoảng `4.2–4.9 s`):
+> "Hiện tại Phase 1 có **7 bài kiểm thử** chạy xanh hoàn toàn trong khoảng **4,2 đến 7,1 giây** trên CPU tùy tải hệ thống (khi chạy độc lập thường khoảng `4,2–4,9 s`):
 > - **5 bài trong `tests/test_config.py`:** kiểm tra đọc `configs/base.yaml` kèm ghi đè lồng nhau mà không làm biến đổi dict đầu vào (`deepcopy`), từ chối file YAML không phải kiểu ánh xạ (`dict`), phân giải `$HWIL_DATA_ROOT` (mặc định rơi về `./data` khi chưa đặt biến môi trường), và kiểm tra `save_run_config` trên một kho Git tạm cho cả 2 trường hợp `dirty=False` và `dirty=True`.
 > - **1 bài trong `tests/test_seeding.py`:** xác nhận cùng `seed=42` sinh ra dãy số hệt nhau trên cả `random`, `numpy` và `torch`, đồng thời xác nhận cờ thuật toán tất định đã bật.
-> - **1 bài tích hợp `@pytest.mark.smoke` trong `tests/test_env_smoke.py`:** khởi tạo thật `highway-v0`, kiểm tra shape `(5, 5)`, kiểm tra `simulation_frequency` chia hết cho `policy_frequency` (`15 % 5 == 0`) và `dt == 0.2 s`, gắn chuyên gia `IDMVehicle` rồi chạy 20 bước (`60` bước vật lý, tương ứng `4.0 s` mô phỏng), kiểm tra mọi giá trị hữu hạn (`np.isfinite`), không va chạm và xác nhận chuyên gia thực sự di chuyển, thay đổi tốc độ lẫn đổi làn.
+> - **1 bài tích hợp `@pytest.mark.smoke` trong `tests/test_env_smoke.py`:** khởi tạo thật `highway-v0`, kiểm tra shape `(5, 5)`, kiểm tra `simulation_frequency` chia hết cho `policy_frequency` (`15 % 5 == 0`) và `dt == 0.2 s`, gắn chuyên gia `IDMVehicle` rồi chạy 20 bước (`60` bước vật lý, tương ứng `4,0 s` mô phỏng), kiểm tra mọi giá trị hữu hạn (`np.isfinite`), không va chạm và xác nhận chuyên gia thực sự di chuyển, thay đổi tốc độ lẫn đổi làn.
 >
 > Gần như toàn bộ ~4 giây chạy test nằm ở thời gian import thư viện và bước qua simulator trong bài `smoke`, còn 6 unit test thuần logic chỉ mất vài phần trăm giây. Việc gắn `@pytest.mark.smoke` kết hợp `--strict-markers` giúp các phase sau có thể chạy riêng nhóm unit test tức thì (`pytest -m 'not smoke'`) khi đang sửa code nhanh, hoặc chạy riêng kiểm tra tích hợp simulator (`pytest -m smoke`)."
 

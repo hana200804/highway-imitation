@@ -49,7 +49,7 @@ Mọi phép trừ và quay trong `transforms.py` được tính nội bộ bằn
 | Vị trí | $(x, y)$ | $\text{m}$ | Lưu `float32` trong tệp `.npz`, biến đổi ở `float64` |
 | Góc hướng | `heading` ($\psi, \theta$) | $\text{rad}$ | Chuẩn hóa về nửa khoảng $[-\pi, \pi)$ |
 | Vận tốc / tốc độ | $(v_x, v_y)$, `speed` | $\text{m/s}$ | Vận tốc quay theo $-\psi_0$, bảo toàn chuẩn Euclid |
-| Bước thời gian khung | `dt` | $\text{s}$ | $0.2\text{ s}$ giữa hai khung chính sách ($5\text{ Hz}$) |
+| Bước thời gian khung | `dt` | $\text{s}$ | $0,2\text{ s}$ giữa hai khung chính sách ($5\text{ Hz}$) |
 
 ## 4. Quy tắc "Tương đối theo tư thế hiện tại" (*Relative to the current pose*)
 

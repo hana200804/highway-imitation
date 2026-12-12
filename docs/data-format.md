@@ -27,10 +27,10 @@ các tập chạy được giữ. V1 thu thập seed từ 0 đến 263 và dành
 | `off_road` | `(T,)` | `bool` | Ego ở ngoài đường theo cờ `on_road` của HighwayEnv. |
 
 Mỗi hàng chứa trạng thái sau một bước chính sách. Giữa hai hàng, mô phỏng chạy ba bước vật lý
-ở 15 Hz, nên `dt = 0.2 s` và hàng đầu tiên có `t = 0.2 s`. Lệnh trong
+ở 15 Hz, nên `dt = 0,2 s` và hàng đầu tiên có `t = 0,2 s`. Lệnh trong
 `expert_action` là lệnh đã áp dụng ở bước vật lý cuối cùng của khoảng thời gian đó.
 Gymnasium giới hạn số bước chính sách, nên tập chạy đủ thời lượng có 150 khung và kết thúc
-ở `t = 30.0 s` dù bộ đếm thời gian của HighwayEnv có sai số khi cộng dồn.
+ở `t = 30,0 s` dù bộ đếm thời gian của HighwayEnv có sai số khi cộng dồn.
 
 Vị trí, hướng và vận tốc dùng hệ tọa độ thế giới của mô phỏng. Thành phần `vx, vy` lấy từ
 `Vehicle.velocity`, bằng tốc độ nhân với véc-tơ đơn vị theo hướng xe. Xe lân cận được xếp
@@ -47,7 +47,7 @@ Mỗi tập chạy bị loại được tính một lần theo lý do đầu ti�
 
 Từ mỗi tập chạy giữ lại có độ dài `T` khung, `WindowDataset` (`src/hwil/dataset.py`) tạo một mẫu
 ứng với từng chỉ số thời gian hiện tại `t` thỏa mãn `K - 1 <= t <= T - 1 - N`. Với cấu hình cơ sở
-`K = 5` khung lịch sử, `N = 10` điểm đích tương lai, `M = 8` ô xe lân cận và `dt = 0.2 s`, mỗi tập
+`K = 5` khung lịch sử, `N = 10` điểm đích tương lai, `M = 8` ô xe lân cận và `dt = 0,2 s`, mỗi tập
 chạy 150 khung của v1 sinh `136` cửa sổ (`4 <= t <= 139`). Đầu vào chỉ được phép đọc các khung
 `t - K + 1 .. t`, còn nhãn mục tiêu chỉ đọc các khung `t + 1 .. t + N`.
 

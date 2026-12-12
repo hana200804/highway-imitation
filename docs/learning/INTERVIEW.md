@@ -6,7 +6,7 @@ Em xây dựng một chính sách lái cao tốc có điều kiện theo chỉ d
 
 Em thu 264 episode bằng IDM/MOBIL, chia theo episode và chỉ khớp thống kê chuẩn hóa trên train. Transformer đưa ADE test từ 0,1739 m của MLP xuống 0,1332 m. Khi tự lái, kết quả phụ thuộc mật độ. DAgger vòng cuối giảm va chạm ở normal từ 32,33% xuống 28,33% và tăng ở dense từ 68,33% lên 78,67%. Các GIF cho thấy cả va chạm khi waypoint được chấp nhận lẫn trường hợp phanh dự phòng đến khi xe dừng. [Open-loop](../../results/open_loop_v1.md) · [DAgger](../../results/dagger_v1.md) · [Các đoạn phát lại](../../results/gifs/README.md)
 
-Với ngôn ngữ, lệnh khớp hành vi chuyên gia giảm ADE trên nhóm thao tác. Trong closed-loop, lệnh đúng và lệnh ngẫu nhiên cùng đạt 12/80 thao tác. Em đóng gói hai Transformer fp32, thêm xác thực lệnh và đo toàn bộ `predict` đến action. p95 của BC trên CPU một luồng là 1,982 ms. Bước tiếp theo là kiểm tra vùng chiếm chỗ, cải thiện hành vi dưới mật độ cao và thử nhiều lệnh từ bên ngoài hơn. [Ablation](../../results/language_v1.md) · [Đo độ trễ](../../results/latency_v1.md#đo-lại-hai-gói-phát-hành-v10)
+Với ngôn ngữ, lệnh khớp hành vi chuyên gia giảm ADE trên nhóm thao tác. Trong closed-loop 2 s, lệnh đúng và lệnh ngẫu nhiên cùng đạt 12/80 thao tác; khi nới cửa sổ lên 4 s (`EXP-19`), lệnh đúng tăng lên 33/80 so với 13/80 (McNemar p = 1,9 × 10⁻⁶). Em đóng gói hai Transformer fp32, thêm xác thực lệnh và đo toàn bộ `predict` đến action. p95 của BC trên CPU một luồng là 1,982 ms. Bước tiếp theo là kiểm tra vùng chiếm chỗ, cải thiện hành vi dưới mật độ cao và thử nhiều lệnh từ bên ngoài hơn. [Ablation 2 s](../../results/language_v1.md) · [Ablation 4 s](../../results/language_v1_r4.md) · [Đo độ trễ](../../results/latency_v1.md#đo-lại-hai-gói-phát-hành-v10)
 
 ## 15 câu hỏi phỏng vấn
 
@@ -56,7 +56,7 @@ Lệnh đúng được suy từ tương lai của chuyên gia nên mang thông t
 
 ### 12. Trong closed-loop, chỉ dẫn có tác dụng đến đâu?
 
-Lệnh đúng đạt 32/100, lệnh ngẫu nhiên 31/100 và prefix rỗng 24/100. Trong nhóm thao tác, lệnh đúng và ngẫu nhiên đều 12/80. Lệnh sang làn phải và tăng tốc đạt 0 lần với checkpoint seed 0, nên cần thử thêm seed và tăng độ phủ thao tác hiếm. [Ablation closed-loop](../../results/language_v1.md#closed-loop)
+Ở cửa sổ phản hồi 2 s (`EXP-13`), lệnh đúng đạt 32/100, lệnh ngẫu nhiên 31/100 và prefix rỗng 24/100; trong nhóm thao tác, lệnh đúng và ngẫu nhiên đều đạt 12/80 (sang phải và tăng tốc đều 0 với checkpoint seed 0). Khi nới cửa sổ phản hồi lên 4 s trên cùng checkpoint (`EXP-19`), lệnh đúng tăng lên 33/80 so với 13/80 của lệnh ngẫu nhiên (McNemar p = 1,9 × 10⁻⁶) và 4/80 của prefix rỗng, chứng tỏ cửa sổ 2 s là nút thắt chính, dù sang phải (`3/20`) và tăng tốc (`2/25`) vẫn yếu. [Ablation 2 s](../../results/language_v1.md#closed-loop) · [Ablation 4 s](../../results/language_v1_r4.md)
 
 ### 13. Tách xác thực lệnh khỏi kiểm tra waypoint để làm gì?
 

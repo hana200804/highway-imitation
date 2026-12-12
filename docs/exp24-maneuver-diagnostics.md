@@ -4,11 +4,19 @@
 
 ![Hai replay minh họa độ lệch waypoint và tốc độ ego khi lớp an toàn kích hoạt phanh dự phòng](../results/figures/exp24_maneuver_replays.png)
 
-## 1. Tóm tắt kết quả chẩn đoán
+## Mục tiêu
 
-Trong lượt đo chính EXP-24 (`seed 0`, mật độ `normal`, 100 episode ghép cặp `100000`–`100099`), policy Pixel CNN có tốc độ ego và chỉ dẫn chuẩn hóa đạt 12/15 `LANE_LEFT` (80%) và 20/20 `SLOW_DOWN` (100%), nhưng đạt **0/20 `LANE_RIGHT` (0%)** và **0/25 `SPEED_UP` (0%)**, dù open-loop ADE của `LANE_RIGHT` (0,9130 m) tương đương `LANE_LEFT` (0,9269 m) và `SPEED_UP` (0,2032 m) tương đương `SLOW_DOWN` (0,2111 m).
+Trong lượt đo chính EXP-24 (`seed 0`, mật độ `normal`, 100 episode ghép cặp `100000`–`100099`), policy Pixel CNN có tốc độ ego và chỉ dẫn chuẩn hóa đạt 12/15 `LANE_LEFT` (80%) và 20/20 `SLOW_DOWN` (100%), nhưng đạt **0/20 `LANE_RIGHT` (0%)** và **0/25 `SPEED_UP` (0%)**, dù open-loop ADE của `LANE_RIGHT` (0,9130 m) tương đương `LANE_LEFT` (0,9269 m) và `SPEED_UP` (0,2032 m) tương đương `SLOW_DOWN` (0,2111 m). Tài liệu này xác định cơ chế thất bại ở từng tầng của pipeline rollout ngôn ngữ.
 
-Khi tách 5 tầng của pipeline rollout ngôn ngữ hiện có (**bộ kiểm tra chỉ dẫn → đầu vào thực tế của mô hình → ý định waypoint → bộ điều khiển Pure Pursuit/PID → lớp an toàn & điều kiện kết thúc**) và mở rộng kiểm tra sang cả 3 seed huấn luyện (`seed 0`, `1`, `2`) cùng phân bố dữ liệu huấn luyện gốc `v2-pixels` (`95.200` cửa sổ), bằng chứng từ các chuỗi thời gian đại diện và phân bố tập train chỉ ra hai cơ chế thất bại tách biệt:
+## Thiết kế
+
+Chẩn đoán tách 5 tầng của pipeline rollout ngôn ngữ hiện có (**bộ kiểm tra chỉ dẫn → đầu vào thực tế của mô hình → ý định waypoint → bộ điều khiển Pure Pursuit/PID → lớp an toàn & điều kiện kết thúc**), mở rộng kiểm tra sang cả 3 seed huấn luyện (`seed 0`, `1`, `2`) và đối chiếu phân bố dữ liệu huấn luyện gốc `v2-pixels` (`95.200` cửa sổ) cùng các chuỗi thời gian đại diện.
+
+## Kết quả
+
+### Tóm tắt hai cơ chế thất bại
+
+Bằng chứng từ các chuỗi thời gian đại diện và phân bố tập train chỉ ra hai cơ chế thất bại tách biệt:
 
 1. **`LANE_RIGHT` (và sự đảo chiều với `LANE_LEFT` giữa các seed) — Bằng chứng từ chuỗi thời gian và phân bố tập train về vùng gần 0 ở `wp[0..2]` tại điểm đọc của `Pure Pursuit`:**
    - Mô hình **có tạo ra ý định đổi làn đúng hướng ở chân trời**: tại `t = 6`, cả 3 seed đều dự đoán `wp_y10 = +3,52..+3,88 m` cho `LANE_RIGHT` và `-3,20..-3,73 m` cho `LANE_LEFT`.
@@ -23,38 +31,9 @@ Khi tách 5 tầng của pipeline rollout ngôn ngữ hiện có (**bộ kiểm 
    - Tại `25,0 m/s`, `seed 0` sụp tốc độ dây cung đầu xuống `v_wp0 = 21,67 m/s`, tạo gia tốc suy ra `a0 = -33,33 m/s²` (`|a| > 10 m/s²`), khiến `SafetyLayer` từ chối **25/25 (100%)** episode ngay tại bước phát lệnh `t = 6` và phanh dự phòng `-2,0 m/s²` kéo tốc độ xuống `20,25–23,19 m/s`. Ngay cả sau khi qua cửa an toàn (`t = 10..25`), `desired_speed` quanh `seg = 2` vẫn nhỏ hơn `v_ego` nên PID tiếp tục giảm tốc nhẹ.
    - Ở `seed 1` và `seed 2`, mô hình **có tạo ra gia tốc dương** (`cmd_accel = +0,65..+0,78 m/s²` khi vận tốc hạ vào vùng train `~22,5 m/s`), nhưng dao động tốc độ dây cung giữa `wp[1]` và `wp[2]` vượt `10 m/s²` (`+10,25` ở `seed 1`, `-16,36 m/s²` ở `seed 2`) liên tục kích hoạt phanh `-2,0 m/s²`, tạo bẫy răng cưa quanh `22,4–24,5 m/s` không chạm ngưỡng `26,0 m/s`. Vì vậy, `SPEED_UP` đạt **0/25 trên cả 3 seed (0/75 tổng)**.
 
----
+### Tổng hợp các seed baseline
 
-## 2. Nguồn hiện vật và lệnh tái lập chẩn đoán
-
-- **Checkpoint EXP-24 hợp lệ (`6c891f4`, canonical `word-canonical-v1`):** `$Exp24RunsDir/seed{0,1,2}/best.pt` (từ bộ hiện vật `phase10-colab-d/hwil-phase10/runs/phase10-language-v2-canonical/pixels_speed_language_v2-pixels`).
-- **Log closed-loop chuẩn EXP-24 (`seed 0`, 400 episode):** `$EpisodesCsv` (từ `language_v2-pixels_closed_20261209T205751208705Z/episodes.csv`).
-- **Dataset `v2-pixels` gốc (SHA-256 split `d2de99db3aa9e186a94684ed87f2e78bc61ddd91507db2d738f4cd8c41536443`):** `$DatasetDir`.
-- **Công cụ chẩn đoán tái lập:** [`src/hwil/maneuver_diagnostics.py`](../src/hwil/maneuver_diagnostics.py) và CLI [`scripts/diagnose_exp24_maneuvers.py`](../scripts/diagnose_exp24_maneuvers.py), sử dụng đúng `evaluate_episode` (với hook tùy chọn `step_observer` không ảnh hưởng đường chạy chuẩn) và `InstructionRollout`.
-
-Lệnh chạy tái lập (đặt các biến trỏ tới bộ hiện vật cục bộ và thư mục đầu ra ngoài git; thời gian chạy đo được `36 s` trên 1 luồng CPU):
-
-```powershell
-$Python = "<path-to-venv-python>"
-$Exp24RunsDir = "<path-to-exp24-runs>/pixels_speed_language_v2-pixels"
-$EpisodesCsv = "<path-to-exp24-eval>/language_v2-pixels_closed_20261209T205751208705Z/episodes.csv"
-$DatasetDir = "<path-to-v2-pixels-dataset>"
-$OutDir = "<path-to-local-diagnostic-output>"
-
-$env:PYTHONPATH = (Resolve-Path "src").Path
-& $Python scripts/diagnose_exp24_maneuvers.py `
-  --eval-config configs/eval_language_pixels_v2.yaml `
-  --runs-dir $Exp24RunsDir `
-  --episodes-csv $EpisodesCsv `
-  --dataset-dir $DatasetDir `
-  --out-dir $OutDir
-```
-
----
-
-## 3. Tổng hợp các seed baseline
-
-### 3.1. Lượt đo chính thức `episodes.csv` (`seed 0`, 400 episode, 4 chế độ)
+#### Lượt đo chính thức `episodes.csv` (`seed 0`, 400 episode, 4 chế độ)
 
 Tổng hợp trực tiếp từ `episodes.csv` chính thức (tệp `baseline_episodes_summary.csv` do CLI xuất):
 
@@ -76,7 +55,7 @@ Tổng hợp trực tiếp từ `episodes.csv` chính thức (tệp `baseline_ep
 
 *Lưu ý về `SLOW_DOWN`:* ngay cả chế độ `empty` (20/20), `random` (19/20) và EXP-23 `no_language` (14/20) đều đạt tỷ lệ tuân thủ `SLOW_DOWN` rất cao vì tốc độ khởi đầu `25,0 m/s` cao hơn mức trung bình huấn luyện (`21,92 m/s`) và mọi lần phanh dự phòng `-2,0 m/s²` đều kéo tốc độ đi xuống quá ngưỡng `−1,0 m/s`.
 
-### 3.2. Mở rộng kiểm tra cả 3 seed huấn luyện EXP-24 (`seed 0`, `1`, `2`, chế độ `correct`)
+#### Mở rộng kiểm tra cả 3 seed huấn luyện EXP-24 (`seed 0`, `1`, `2`, chế độ `correct`)
 
 Chạy lại 100 seed đánh giá `100000`–`100099` trên CPU cục bộ (`num_threads=1`) cho cả 3 checkpoint EXP-24:
 
@@ -88,16 +67,14 @@ Chạy lại 100 seed đánh giá `100000`–`100099` trên CPU cục bộ (`num
 
 *Kiểm chứng độ tái lập giữa lượt chạy Colab (`episodes.csv`) và máy cục bộ trên `seed 0`:* kết quả `followed` và `crashed` khớp **100/100 episode** ở cả 5 lớp; tổng số lần từ chối an toàn chỉ chênh 1–4 bước trên 2.394 lượt kiểm tra do sai số làm tròn `float32` ở sát ngưỡng `10,0 m/s²`.
 
----
+### Phân tích theo 5 tầng của pipeline
 
-## 4. Phân tích theo 5 tầng của pipeline
-
-### Tầng 1 — Bộ kiểm tra chỉ dẫn (`InstructionValidator`)
+#### Tầng 1 — Bộ kiểm tra chỉ dẫn (`InstructionValidator`)
 
 - **Không phải nguyên nhân thất bại:** 0/400 episode bị từ chối trong `episodes.csv` (và 0/300 trên 3 seed `correct`).
 - **Hiệu ứng chọn mẫu cần biết:** `choose_request` luân phiên `preferred = (seed - 100000) % 5` và bỏ qua lệnh không khả thi (ví dụ `LANE_LEFT` ở làn 0 rơi sang `LANE_RIGHT`, `LANE_RIGHT` ở làn 3 rơi sang `SPEED_UP`). Vì vậy phân bố thực tế là `KEEP_LANE=20`, `LANE_LEFT=15`, `LANE_RIGHT=20`, `SPEED_UP=25`, `SLOW_DOWN=20`. Riêng với `SPEED_UP`, `ego_speed = 25,0 m/s < speed_limit = 30,0 m/s` nên validator luôn chấp nhận dù tốc độ đó nằm ngoài phân bố `SPEED_UP` của chuyên gia IDM.
 
-### Tầng 2 — Đầu vào thực tế của mô hình sau validator
+#### Tầng 2 — Đầu vào thực tế của mô hình sau validator
 
 - Qua `TracingInstructionSource`, ở mọi episode `correct` được kiểm tra:
   - Các bước `1..5` là warmup (không gọi mô hình, xuất `ControlCommand(0, 0)` nên xe giữ nguyên `v = 25,00 m/s`, `lat = 0,00 m`).
@@ -107,9 +84,9 @@ Chạy lại 100 seed đánh giá `100000`–`100099` trên CPU cục bộ (`num
   - Từ bước `26..30`, `InstructionRollout` chuyển về fallback `"keep your lane"` (`mask_sum = 3`).
 - **Kết luận tầng 2:** đường truyền token sau validator và chuẩn hóa canonical hoạt động đúng thiết kế; nguyên nhân không nằm ở mất lệnh hay sai mã hóa.
 
-### Tầng 3 — Ý định waypoint và đối chiếu dữ liệu huấn luyện `v2-pixels`
+#### Tầng 3 — Ý định waypoint và đối chiếu dữ liệu huấn luyện `v2-pixels`
 
-#### 3a. Hình học tập train `v2-pixels` (`N = 95.200` cửa sổ)
+**3a. Hình học tập train `v2-pixels` (`N = 95.200` cửa sổ)**
 
 | Nhãn | Số cửa sổ | `anchor_speed` TB ± SD (m/s) | `p95` / `p99` / **`max`** (m/s) | Số mẫu `≥ 24,0` / `≥ 24,9` m/s | Trung vị `y[0..3]` trên cửa sổ căn giữa (m) |
 |---|---:|---:|---:|---:|---|
@@ -123,7 +100,7 @@ Hai đặc điểm dữ liệu nhất quán với hành vi quan sát được �
 - **Độ trễ khởi phát ở `y[0..2]` của đổi làn:** Trong `831` cửa sổ `LANE_RIGHT` căn giữa (`|lat| < 0,1 m`, `|hdg| < 0,01 rad`), bước cắt vạch làn đầu tiên `cross_k` trải đều từ `k = 3` đến `k = 10` (`{3: 134, 4: 112, 5: 108, 6: 106, 7: 104, 8: 96, 9: 88, 10: 83}`). Do hơn một nửa mẫu chưa bẻ lái ở `k = 1..3`, trung vị `y[0..2]` bằng `0,000 m`, trong khi trung vị `y[3..9]` tăng nhanh `[+0,57, +1,52, +2,32, +2,89, +3,28, +3,54, +3,72] m` (còn trung bình `y[0..2]` là `[+0,094, +0,323, +0,651] m`). Đường dự đoán của các checkpoint EXP-24 bám rất sát đường trung vị này.
 - **Trần tốc độ `SPEED_UP`:** Chuyên gia IDM trong `highway-v0` không có mẫu nào tăng thêm `> 1 m/s` trong `2 s` khi đã chạy trên `22,78 m/s`. Toàn bộ lớp `SPEED_UP` nằm dưới `22,78 m/s`, nên `ego_speed = 25,0 m/s` ở đầu closed-loop là điểm ngoại suy ngoài phân bố (OOD).
 
-#### 3b. Phép thử đối chứng (counterfactual) trên cùng lịch sử ảnh `t = 6` (`env_seed = 100002`, `v = 25,0 m/s`)
+**3b. Phép thử đối chứng (counterfactual) trên cùng lịch sử ảnh `t = 6` (`env_seed = 100002`, `v = 25,0 m/s`)**
 
 | Seed | Lệnh đầu vào | `y[0], y[1], y[2]` (m) | `y[3] → y[9]` (m) | `lookahead_y` tại `ld=12,5m` (`seg=2`) | `raw_steering` (rad) | `v_wp0 → v_wp9` (m/s) | `des_v` (m/s) | `worst_accel` (m/s²) |
 |---:|---|---|---|---:|---:|---|---:|---:|
@@ -148,7 +125,7 @@ Quét tốc độ đầu vào `ego_speed` trên cùng ảnh `t = 6` (`env_seed =
 | 24,0 | **22,17** / 23,94 / **`-0,05`** / **`-18,26`** | 23,53 / 25,22 / `+0,26` / `-4,67` | 23,70 / 25,01 / `+0,47` / `-2,96` |
 | 25,0 | **21,67** / 24,10 / **`-0,10`** / **`-33,33`** | 24,35 / 26,00 / `+0,23` / `-6,51` | 24,61 / 25,98 / `+0,44` / `-3,93` |
 
-### Tầng 4 & Tầng 5 — Bộ điều khiển (`PurePursuitController`/PID) và Lớp an toàn (`SafetyLayer`)
+#### Tầng 4 & Tầng 5 — Bộ điều khiển (`PurePursuitController`/PID) và Lớp an toàn (`SafetyLayer`)
 
 - **Tương tác `Pure Pursuit` với vùng gần 0 ở `y[0..2]`:** Trong các chuỗi thời gian đại diện, `ld = 12,5 m` (`seg = 2`) luôn nằm trước bước `wp[3]` nơi đường cong đổi làn bắt đầu tách khỏi 0. Do đó, ngay cả khi **không có một lần từ chối an toàn nào** (`seed 0`, `env_seed = 100062`), bộ điều khiển chỉ xuất góc lái `[-0,0020, +0,0049] rad`, xe không di chuyển sang làn phải.
 - **Tương tác `SafetyLayer` (`INFEASIBLE_ACCEL`, phanh `-2,0 m/s²`, steering `0 rad`):**
@@ -156,13 +133,11 @@ Quét tốc độ đầu vào `ego_speed` trên cùng ảnh `t = 6` (`env_seed =
   - Với `SPEED_UP`: ở `seed 0`, lỗi ở ngay đoạn đầu `a0 = (v_wp0 - v_ego) / 0,1 = -33,33 m/s²`. Ở `seed 1` và `seed 2`, lỗi chủ yếu đến từ **dao động độ dài dây cung giữa hai waypoint liên tiếp** (`worst_accel_idx = 2`, tức bước `wp[1] → wp[2]`), ví dụ `seed 2` dự đoán `v[0..3] = [24,63, 26,72, 23,25, 26,37] m/s`, tạo `a[2] = (23,25 - 26,72)/0,2 = -17,36 m/s²`. Mỗi lần bị từ chối, phanh `-2,0 m/s²` làm giảm `0,40 m/s` trong một bước (`0,2 s`), xóa sạch thành quả tăng tốc nhiều bước trước đó.
   - Với `LANE_RIGHT`: ở `seed 0`, khi xe đã lệch khỏi tâm làn và bắt đầu rẽ phải muộn (`t = 19..25`), dao động tốc độ dây cung kích hoạt `INFEASIBLE_ACCEL`, cắt `steering = 0` và làm mất thời gian trong cửa sổ phản hồi 20 bước.
 
----
+### Chuỗi thời gian đại diện (Time-series trace)
 
-## 5. Chuỗi thời gian đại diện (Time-series trace)
+Tất cả bảng dưới đây trích trực tiếp từ các tệp `trace_s*_ep*_correct.csv` sinh ra bởi CLI ở mục [Tái lập](#tái-lập).
 
-Tất cả bảng dưới đây trích trực tiếp từ các tệp `trace_s*_ep*_correct.csv` sinh ra bởi CLI ở Mục 2.
-
-### 5.1. `LANE_RIGHT` — `seed 0`, `env_seed = 100062` (0 lần từ chối an toàn, thất bại khi `lookahead_y` nằm trong vùng gần 0)
+#### `LANE_RIGHT` — `seed 0`, `env_seed = 100062` (0 lần từ chối an toàn, thất bại khi `lookahead_y` nằm trong vùng gần 0)
 
 Validator chấp nhận `"Move one lane to the right"` tại `t = 6` (`lane = 2`, `v = 25,00 m/s`). Mô hình nhận `"change to the right lane"` suốt `t = 6..25`.
 
@@ -177,7 +152,7 @@ Validator chấp nhận `"Move one lane to the right"` tại `t = 6` (`lane = 2`
 | 25 | `change to the right lane` | 22,63→22,48 | 2 (`-0,31`→`-0,26`) | `+3,72` | `+0,038` | `OK` | `(-0,73, +0,0030)` | False |
 | 26 | `keep your lane` | 22,48→22,41 | 2 (`-0,26`→`-0,20`) | `+0,00` | `+0,000` | `OK` | `(-0,39, +0,0000)` | False |
 
-### 5.2. `LANE_RIGHT` — `seed 0`, `env_seed = 100002` (đổi làn đúng hướng nhưng trễ 1 bước sau cửa sổ 20 bước)
+#### `LANE_RIGHT` — `seed 0`, `env_seed = 100002` (đổi làn đúng hướng nhưng trễ 1 bước sau cửa sổ 20 bước)
 
 Validator chấp nhận `"Switch to the right lane"` tại `t = 6` (`lane = 2`, `v = 25,00 m/s`).
 
@@ -195,7 +170,7 @@ Validator chấp nhận `"Switch to the right lane"` tại `t = 6` (`lane = 2`, 
 
 *Đối chứng:* trên cùng `env_seed = 100002`, `seed 2` có `lookahead_y = +0,025 m` tại `t = 6` và `+0,028 m` tại `t = 7`, kéo xe lệch phải sớm ngay từ `t = 8` (`+0,15 m`) và hoàn tất sang làn 3 tại `t = 18` (`followed = True`, dù vẫn có 17/25 lần `INFEASIBLE_ACCEL`).
 
-### 5.3. `SPEED_UP` — `seed 0`, `env_seed = 100003` (sụp `v_wp0` gây `INFEASIBLE_ACCEL`, sau đó `des_v < v`)
+#### `SPEED_UP` — `seed 0`, `env_seed = 100003` (sụp `v_wp0` gây `INFEASIBLE_ACCEL`, sau đó `des_v < v`)
 
 Validator chấp nhận `"Increase the speed"` tại `t = 6` (`lane = 1`, `v = 25,00 m/s`, cần đạt `≥ 26,00 m/s` trong `t = 6..25`).
 
@@ -211,7 +186,7 @@ Validator chấp nhận `"Increase the speed"` tại `t = 6` (`lane = 1`, `v = 2
 | 25 | `speed up` | 23,17→23,17 | 22,61 | 23,87 | 23,17 | `-5,63` (@0) | `OK` | `(-0,02, -0,0000)` | False |
 | 26 | `keep your lane` | 23,17→23,13 | 23,14 | 23,32 | 23,07 | `-0,28` / `+2,03` | `OK` | `(-0,17, +0,0000)` | False |
 
-### 5.4. `SPEED_UP` — Đối chứng `seed 1` và `seed 2` trên cùng `env_seed = 100003` (bẫy dao động dây cung)
+#### `SPEED_UP` — Đối chứng `seed 1` và `seed 2` trên cùng `env_seed = 100003` (bẫy dao động dây cung)
 
 | Seed | Bước `t` | `v` (m/s) | `v_wp0` / `v_wp9` | `des_v` (m/s) | `worst_accel` (m/s²) | Safety | `cmd_accel` (m/s²) |
 |---:|---:|---:|---|---:|---:|---|---:|
@@ -224,24 +199,20 @@ Validator chấp nhận `"Increase the speed"` tại `t = 6` (`lane = 1`, `v = 2
 | 2 | 18 | 22,90→22,50 | 22,60 / 24,13 | 23,38 | **`-10,42`** (@2) | `INFEASIBLE_ACCEL` | `-2,00` |
 | 2 | 25 | 22,83→22,99 | 22,46 / 24,09 | 23,33 | `+9,88` (@3) | `OK` | `+0,78` |
 
----
+## Kết luận
 
-## 6. Bằng chứng xác lập được gì và chưa xác lập được gì
-
-### Bằng chứng **xác lập được**
+### Bằng chứng xác lập được
 1. **Loại trừ lỗi validator và mã hóa token:** 0% lệnh bị validator từ chối ở mọi seed/chế độ, và mô hình luôn nhận đúng chuỗi canonical (`change to the right lane`, `speed up`) suốt cửa sổ 20 bước.
 2. **Loại trừ giả thuyết "mô hình không học được ý định `LANE_RIGHT`":** Trên cả 3 seed, `wp_y10` của `LANE_RIGHT` đạt `+3,52..+3,88 m`, và `seed 2` đạt 18/20 `LANE_RIGHT` trong closed-loop. Ở `seed 0`, chuỗi thời gian và phép thử đối chứng cho thấy dự đoán `y[0..2]` nằm sát 0 với độ lệch âm nhỏ (`-0,039 m` tại `ld = 12,5 m`), đi kèm với thất bại `0/20` ngay cả ở episode có 0 lần từ chối an toàn (`env_seed = 100062`).
 3. **Xác lập thất bại hệ thống của `SPEED_UP` trên cả 3 seed (`0/75`):** 100% cửa sổ `SPEED_UP` trong `v2-pixels/train` có `anchor_speed ≤ 22,78 m/s`, trong khi 100% episode closed-loop phát lệnh ở `25,00 m/s`. Ngoài ra, `INFEASIBLE_ACCEL` do sụp `v_wp0` (`seed 0`) hoặc dao động dây cung `wp[1..2]` (`seed 1`, `2`) trực tiếp phanh xe về `20–23 m/s`.
 4. **Phát hiện tính bất ổn giữa các seed bị che khuất khi chỉ đo `seed 0`:** Đánh giá chỉ `seed 0` cho cảm giác EXP-24 giỏi `LANE_LEFT` (80%) và kém `LANE_RIGHT` (0%); đo đủ 3 seed cho thấy cả hai lớp đổi làn đều dao động mạnh `0% ↔ 80–90%` giữa các seed.
 
-### Bằng chứng **chưa xác lập được**
-1. **Quan hệ nhân quả thông qua can thiệp hàm mất mát hoặc bộ điều khiển:** Nhận định về vai trò của L1-median trên `y[0..2]` và điểm đọc `ld = 12,5 m` của Pure Pursuit được rút ra từ các chuỗi thời gian đại diện, phép thử counterfactual trên checkpoint cố định và thống kê tập train; đây chưa phải kết quả nhân quả đã được kiểm chứng bằng huấn luyện can thiệp (thuộc phạm vi thực nghiệm có kiểm soát của Codex).
+### Bằng chứng chưa xác lập được
+1. **Quan hệ nhân quả thông qua can thiệp hàm mất mát hoặc bộ điều khiển:** Nhận định về vai trò của L1-median trên `y[0..2]` và điểm đọc `ld = 12,5 m` của Pure Pursuit được rút ra từ các chuỗi thời gian đại diện, phép thử counterfactual trên checkpoint cố định và thống kê tập train; đây chưa phải kết quả nhân quả đã được kiểm chứng bằng huấn luyện can thiệp.
 2. **Phần đóng góp độc lập giữa OOD tốc độ và độ mượt dây cung đối với `SPEED_UP`:** Ở `seed 1` và `seed 2`, cả hai hiện tượng (vượt trần `22,78 m/s` và dao động `|a| > 10 m/s²` tại `wp[1..2]`) cùng xảy ra; cần ablation tách riêng từng yếu tố để đo mức cải thiện của mỗi can thiệp.
 3. **Mật độ `dense` và tương tác giao thông dày:** Báo cáo chỉ đo trên mật độ `normal` theo đúng cấu hình EXP-24; hành vi va chạm và đổi làn ở mật độ `dense` chưa được đo riêng.
 
----
-
-## 7. Khuyến nghị can thiệp huấn luyện có kiểm soát (cho Codex)
+### Khuyến nghị can thiệp có kiểm soát
 
 Giữ nguyên định nghĩa metric đánh giá, validator, bộ điều khiển và lớp an toàn để so sánh công bằng với EXP-24 trên cùng 3 seed (`0`, `1`, `2`):
 
@@ -253,4 +224,29 @@ Giữ nguyên định nghĩa metric đánh giá, validator, bộ điều khiển
    - Động lực từ bằng chứng: 100% can thiệp an toàn (`28%–70%` số bước thao tác) là `INFEASIBLE_ACCEL` do dao động dây cung (`wp[1] → wp[2]` ở `seed 1`, `2` và `v_wp0` ở `seed 0`), trong khi dữ liệu chuyên gia gốc có `0,00%` cửa sổ vi phạm `|a| > 10 m/s²`.
 3. **Thử nghiệm can thiệp hàm mất mát / trọng số phần đầu cho `y[0..2]` trên cửa sổ đổi làn:**
    - So sánh có kiểm soát giữa L1 hiện tại với **MSE** (ước lượng trung bình có điều kiện; trên tập train `v2-pixels` căn giữa, mean `y[0..2]` của `LANE_RIGHT` là `[+0,094, +0,323, +0,651] m` so với median `[0,000, 0,000, 0,000] m`), hoặc SmoothL1/Huber và tăng trọng số cho `wp[0..3]` / ưu tiên cửa sổ đổi làn khởi phát sớm trong tập train. Hiệu quả thực tế trên độ lệch sớm, ADE open-loop và độ ổn định giữa các seed cần được xác nhận bằng thực nghiệm.
-4. **Quy tắc kiểm chứng cho thử nghiệm của Codex:** Luôn báo cáo **đủ cả 3 seed huấn luyện (`0`, `1`, `2`)** trong closed-loop cho cả `LANE_LEFT`, `LANE_RIGHT`, `SPEED_UP`, `SLOW_DOWN`, `KEEP_LANE` cùng tỷ lệ `INFEASIBLE_ACCEL`, để tránh kết luận lệch từ một seed đơn lẻ.
+4. **Quy tắc kiểm chứng:** Luôn báo cáo **đủ cả 3 seed huấn luyện (`0`, `1`, `2`)** trong closed-loop cho cả `LANE_LEFT`, `LANE_RIGHT`, `SPEED_UP`, `SLOW_DOWN`, `KEEP_LANE` cùng tỷ lệ `INFEASIBLE_ACCEL`, để tránh kết luận lệch từ một seed đơn lẻ.
+
+## Tái lập
+
+- **Checkpoint EXP-24 hợp lệ (`6c891f4`, canonical `word-canonical-v1`):** `$Exp24RunsDir/seed{0,1,2}/best.pt` (từ bộ hiện vật `phase10-colab-d/hwil-phase10/runs/phase10-language-v2-canonical/pixels_speed_language_v2-pixels`).
+- **Log closed-loop chuẩn EXP-24 (`seed 0`, 400 episode):** `$EpisodesCsv` (từ `language_v2-pixels_closed_20261209T205751208705Z/episodes.csv`).
+- **Dataset `v2-pixels` gốc (SHA-256 split `d2de99db3aa9e186a94684ed87f2e78bc61ddd91507db2d738f4cd8c41536443`):** `$DatasetDir`.
+- **Công cụ chẩn đoán tái lập:** [`src/hwil/maneuver_diagnostics.py`](../src/hwil/maneuver_diagnostics.py) và CLI [`scripts/diagnose_exp24_maneuvers.py`](../scripts/diagnose_exp24_maneuvers.py), sử dụng đúng `evaluate_episode` (với hook tùy chọn `step_observer` không ảnh hưởng đường chạy chuẩn) và `InstructionRollout`.
+
+Lệnh chạy tái lập (đặt các biến trỏ tới bộ hiện vật cục bộ và thư mục đầu ra ngoài git; thời gian chạy đo được `36 s` trên 1 luồng CPU):
+
+```powershell
+$Python = "<path-to-venv-python>"
+$Exp24RunsDir = "<path-to-exp24-runs>/pixels_speed_language_v2-pixels"
+$EpisodesCsv = "<path-to-exp24-eval>/language_v2-pixels_closed_20261209T205751208705Z/episodes.csv"
+$DatasetDir = "<path-to-v2-pixels-dataset>"
+$OutDir = "<path-to-local-diagnostic-output>"
+
+$env:PYTHONPATH = (Resolve-Path "src").Path
+& $Python scripts/diagnose_exp24_maneuvers.py `
+  --eval-config configs/eval_language_pixels_v2.yaml `
+  --runs-dir $Exp24RunsDir `
+  --episodes-csv $EpisodesCsv `
+  --dataset-dir $DatasetDir `
+  --out-dir $OutDir
+```

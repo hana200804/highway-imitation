@@ -201,8 +201,8 @@ episode. Closed-loop tiếp tục dùng cùng mật độ và seed môi trườn
 
 Ước tính cho EXP-22 là khoảng 39 phút thu thập và 68 phút huấn luyện ba seed song song nếu
 thời gian mỗi episode hoặc mỗi epoch tăng tuyến tính với tập dữ liệu và số epoch tương đương.
-Các mốc đo từ EXP-20 là 620 s cho 264 episode với 4 tiến trình và 1080 s cho ba seed song song.
-Closed-loop có cùng 800 episode với 6 tiến trình, ngân sách khoảng 23 phút theo mốc 1371,18 s.
+Các mốc đo từ EXP-20 là 620 s cho 264 episode với 4 tiến trình và 1.080 s cho ba seed song song.
+Closed-loop có cùng 800 episode với 6 tiến trình, ngân sách khoảng 23 phút theo mốc 1.371,18 s.
 Tổng dự trù khoảng 2 giờ 10 phút, cộng chia tập và open-loop. Thời gian thực tế phụ thuộc số
 episode được giữ, epoch dừng sớm và độ dài rollout. Chạy xong từng bước trước khi bắt đầu
 bước tiếp theo để ba lượt train, mỗi lượt hai luồng, dùng riêng phần CPU của pha huấn luyện.
