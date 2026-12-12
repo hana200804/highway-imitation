@@ -8,6 +8,7 @@ import subprocess
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import zip_longest
 from math import ceil
 from pathlib import Path
 from typing import Any
@@ -373,7 +374,6 @@ def format_outcome_summary(correct_run: EpisodeRun, empty_run: EpisodeRun) -> st
 
 def format_step_safety_table(correct_run: EpisodeRun, empty_run: EpisodeRun) -> str:
     """Format a compact per-step table of SafetyLayer reasons, speed, lane, and horizon y."""
-    max_len = max(len(correct_run.steps), len(empty_run.steps))
     lines = [
         "Step |  t(s) | Correct: Safety / v(m/s) / L / wp_y10 "
         "| Empty: Safety / v(m/s) / L / wp_y10",
@@ -391,9 +391,7 @@ def format_step_safety_table(correct_run: EpisodeRun, empty_run: EpisodeRun) -> 
             f"L{step.post_ego.lane} {wp_y10:>7}"
         )
 
-    for idx in range(max_len):
-        c_step = correct_run.steps[idx] if idx < len(correct_run.steps) else None
-        e_step = empty_run.steps[idx] if idx < len(empty_run.steps) else None
+    for c_step, e_step in zip_longest(correct_run.steps, empty_run.steps):
         ref = c_step or e_step
         assert ref is not None
         lines.append(f"{ref.step:4d} | {ref.time_s:5.1f} | {_fmt(c_step):<39} | {_fmt(e_step)}")
@@ -499,24 +497,14 @@ def render_side_by_side_frame(
     """Render one synchronized side-by-side RGB uint8 frame via hwil.replay_plot."""
     if not correct_run.steps or not empty_run.steps:
         raise ValueError("Both runs must contain at least one step to render replay frames.")
-    c_step = correct_run.steps[min(frame_index, len(correct_run.steps) - 1)]
-    e_step = empty_run.steps[min(frame_index, len(empty_run.steps) - 1)]
-    left = render_snapshot_rgb(
-        _step_to_snapshot(
-            correct_run,
-            c_step,
-            title_prefix="Correct",
-            ended_earlier=frame_index >= len(correct_run.steps),
+    frames = []
+    for title, run in (("Correct", correct_run), ("Empty", empty_run)):
+        step = run.steps[min(frame_index, len(run.steps) - 1)]
+        snapshot = _step_to_snapshot(
+            run, step, title_prefix=title, ended_earlier=frame_index >= len(run.steps)
         )
-    )
-    right = render_snapshot_rgb(
-        _step_to_snapshot(
-            empty_run,
-            e_step,
-            title_prefix="Empty",
-            ended_earlier=frame_index >= len(empty_run.steps),
-        )
-    )
+        frames.append(render_snapshot_rgb(snapshot))
+    left, right = frames
     divider = np.full((left.shape[0], 4, 3), 203, dtype=np.uint8)
     return np.concatenate([left, divider, right], axis=1)
 
@@ -680,7 +668,7 @@ def save_diagnostics_figure(
     canvas.print_figure(out_path, dpi=130)
 
 
-def _resolve_repo_git(repo_dir: Path = _REPO) -> dict[str, Any]:
+def _resolve_repo_git(repo_dir: Path) -> dict[str, Any]:
     try:
         return git_provenance(repo_dir)
     except (OSError, subprocess.SubprocessError):

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=78"]
+requires = ["setuptools==78.1.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -10,28 +10,28 @@ requires-python = ">=3.12"
 dependencies = [
     "gymnasium==1.4.0",
     "highway-env==1.12.2",
-    "numpy==2.5.5",
-    "torch==2.10.0+cpu",
-    "pyyaml==6.0.4",
     "matplotlib==3.11.2",
+    "numpy==2.5.5",
     "pandas==3.1.2",
     "pillow==13.0.0",
+    "pyyaml==6.0.4",
+    "torch==2.10.0+cpu",
 ]
 
 [project.optional-dependencies]
+# SigLIP feature extraction from pretrained encoders.
 pretrained = [
-    "transformers==4.51.3",
     "sentencepiece==0.2.1",
+    "transformers==4.51.3",
 ]
-dev = [
-    "pytest==9.2.0",
-    "ruff==0.17.6",
-]
+# Test, lint, and format the repository.
+dev = ["pytest==9.2.0", "ruff==0.17.6"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.uv.sources]
+# Restrict the CPU wheel index to PyTorch.
 torch = { index = "pytorch-cpu" }
 
 [[tool.uv.index]]

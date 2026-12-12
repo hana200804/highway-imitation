@@ -13,9 +13,9 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            venv-bin: .venv/bin
+            venv-python: .venv/bin/python
           - os: windows-latest
-            venv-bin: .venv/Scripts
+            venv-python: .venv/Scripts/python.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,23 +29,13 @@ jobs:
           cache-dependency-glob: |
             requirements.txt
             pyproject.toml
+      - name: Create Python environment
+        run: uv venv --python 3.12
       - name: Install CPU dependencies and development tools
-        if: runner.os == 'Linux'
-        run: |
-          uv venv --python 3.12
-          uv pip install -r requirements.txt -e ".[dev]"
-      - name: Install CPU dependencies and development tools on Windows
-        if: runner.os == 'Windows'
-        run: |
-          uv venv --python 3.12
-          uv pip install --python .venv\Scripts\python.exe -r requirements.txt -e ".[dev]"
+        run: uv pip install --python ${{ matrix.venv-python }} -r requirements.txt -e ".[dev]"
       - name: Lint
-        run: ${{ matrix.venv-bin }}/ruff check .
+        run: ${{ matrix.venv-python }} -m ruff check .
       - name: Check formatting
-        run: ${{ matrix.venv-bin }}/ruff format --check .
+        run: ${{ matrix.venv-python }} -m ruff format --check .
       - name: Run tests
-        if: runner.os == 'Linux'
-        run: .venv/bin/pytest -q
-      - name: Run tests on Windows
-        if: runner.os == 'Windows'
-        run: .venv/Scripts/python.exe -m pytest -q
+        run: ${{ matrix.venv-python }} -m pytest -q
