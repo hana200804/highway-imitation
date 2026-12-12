@@ -48,6 +48,7 @@ PROBES = {
 
 
 def checkpoint_paths(root: Path, runs: Path, config: Config, seeds: Sequence[int]) -> dict:
+    """Resolve paired language and baseline checkpoint paths for each training seed."""
     version = config["data"]["version"]
     model = config.get("model_type", "transformer")
     baseline = root / "runs" / config.get("baseline_runs_subdir", "") / model
@@ -63,6 +64,7 @@ def checkpoint_paths(root: Path, runs: Path, config: Config, seeds: Sequence[int
 def load_pair(
     paths: dict, seed: int, config: Config, normalizer: Normalizer
 ) -> tuple[dict, Config]:
+    """Load and verify matched language and no-language checkpoints for one seed."""
     models, checkpoints = {}, {}
     model_type = config.get("model_type", "transformer")
     for key, path in paths.items():
@@ -92,6 +94,7 @@ def load_pair(
 def open_loop_rows(
     paths: dict, config: Config, root: Path, normalizer: Normalizer
 ) -> Iterator[Config]:
+    """Yield per-class open-loop ADE/FDE rows across seeds, splits, and ablation modes."""
     for seed, pair in paths.items():
         models, checkpoint = load_pair(pair, seed, config, normalizer)
         tokenizer = WordTokenizer.from_dict(checkpoint["tokenizer"])
@@ -136,6 +139,7 @@ def open_loop_rows(
 
 
 def prepare_probe(env: AbstractEnv, reason: Reason, gap: float) -> None:
+    """Configure a deterministic simulator state that triggers ``reason`` rejection."""
     ego = env.vehicle
     if reason == Reason.AT_SPEED_LIMIT:
         ego.speed = ego.lane.speed_limit
@@ -157,6 +161,7 @@ def closed_loop_rows(
     modes: Sequence[str] = ABLATIONS,
     data_root: Path | None = None,
 ) -> Iterator[Config]:
+    """Yield closed-loop rollout metrics across held-out seeds or invalid-command probes."""
     closed = config["closed_loop"]
     checkpoint_seed = closed["checkpoint_seed"]
     models, checkpoint = load_pair(paths[checkpoint_seed], checkpoint_seed, config, normalizer)
@@ -256,6 +261,7 @@ def closed_loop_rows(
 
 
 def write_rows(path: Path, rows: Iterable[Config]) -> int:
+    """Stream dictionary rows into a new CSV file and return the row count."""
     with path.open("x", encoding="utf-8", newline="") as stream:
         count = 0
         for row in rows:

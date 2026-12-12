@@ -176,6 +176,7 @@ def render_episode(
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI argument parser for episode GIF rendering."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--policy", required=True, choices=POLICIES, help="Policy to replay")
     parser.add_argument(

@@ -62,7 +62,7 @@ class _RelabelRoad(Road):
         longitudinal, lateral = (self._positions - lane.start).T
         eligible = (
             (np.abs(lateral) <= lane.width / 2 + 1)
-            & (-lane.VEHICLE_LENGTH <= longitudinal)
+            & (longitudinal >= -lane.VEHICLE_LENGTH)
             & (longitudinal < lane.length + lane.VEHICLE_LENGTH)
         )
         indices = np.arange(len(longitudinal))

@@ -4,8 +4,10 @@ import argparse
 import csv
 import json
 import platform
+from collections.abc import Sequence
 from pathlib import Path
 from time import perf_counter_ns, time
+from typing import Any
 
 import numpy as np
 import torch
@@ -22,6 +24,7 @@ PERCENTILES = (50, 95, 99)
 
 
 def cpu_name() -> str:
+    """Return a human-readable CPU model string for latency reports."""
     cpuinfo = Path("/proc/cpuinfo")
     if cpuinfo.is_file():
         for line in cpuinfo.read_text(encoding="utf-8").splitlines():
@@ -34,6 +37,7 @@ def cpu_name() -> str:
 def load_test_data(
     predictor: Predictor, root: Path
 ) -> tuple[dict[str, np.ndarray], DataLoader, Config]:
+    """Find the first safety-accepted test history and build the full test DataLoader."""
     directory = root / "datasets" / predictor.manifest["data_version"]
     split_path = directory / "splits" / "split.json"
     if compute_file_sha256(split_path) != predictor.manifest["split_file_sha256"]:
@@ -48,7 +52,7 @@ def load_test_data(
         normalizer=predictor.normalizer,
     )
 
-    def collate(samples):
+    def collate(samples: Sequence[dict[str, Any]]) -> dict[str, Any]:
         batch = default_collate(samples)
         if predictor.tokenizer is not None:
             shape = (len(samples), predictor.tokenizer.max_length)
@@ -91,6 +95,7 @@ def measure(
     *,
     return_command: bool,
 ) -> dict[str, float]:
+    """Time eager forward passes and end-to-end ``predict()`` calls, returning p50/p95/p99."""
     batch, _, _ = predictor.prepare_batch(history, now=history["t"][-1])
     samples = {"forward_ms": [], "predict_ms": [], "observation_age_ms": []}
     with torch.inference_mode():
@@ -123,6 +128,7 @@ def measure(
 
 
 def write_reports(rows: list[Config], report: Path) -> None:
+    """Write the CSV latency measurements and Vietnamese Markdown summary table."""
     report.parent.mkdir(parents=True, exist_ok=True)
     with report.with_suffix(".csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")

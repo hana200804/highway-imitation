@@ -3,6 +3,7 @@
 import json
 import logging
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -210,10 +211,8 @@ def export_release(
 
         # Windows cannot rename onto an empty directory. rmdir also protects any
         # populated directory published by another process while we were staging.
-        try:
+        with suppress(FileNotFoundError):
             output.rmdir()
-        except FileNotFoundError:
-            pass
         staging.rename(output)
     return output / "manifest.json"
 

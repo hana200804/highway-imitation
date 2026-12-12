@@ -167,7 +167,7 @@ def test_pixel_closed_loop_reports_share_an_output_directory(tmp_path):
                 tmp_path / "figures" / f"{name}.png",
             )
         )
-    assert set(path for path in tmp_path.rglob("*") if path.is_file()) == report_paths
+    assert {path for path in tmp_path.rglob("*") if path.is_file()} == report_paths
 
 
 def test_dagger_hook_retains_each_anchor_without_changing_beta_zero_trajectory(

@@ -489,7 +489,7 @@ def load_dagger_datasets(
             if numeric_id in occupied_ids or numeric_id != entry["seed"]:
                 raise ValueError(f"Invalid or reused DAgger episode ID {episode_id!r}")
             episode = load_episode_npz(datasets_dir / version / entry["file"])
-            if not EXPERT_FUTURE_FIELDS <= episode.keys():
+            if not episode.keys() >= EXPERT_FUTURE_FIELDS:
                 raise ValueError(f"DAgger episode {episode_id!r} is missing expert labels")
             occupied_ids.add(numeric_id)
             train_episodes.append((episode_id, episode))

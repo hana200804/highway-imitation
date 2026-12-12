@@ -18,6 +18,7 @@ from hwil.train import load_training_config
 
 
 def text_cache(encoder: FrozenSiglip, dataset_dir: Path, source: dict, output: Path) -> None:
+    """Encode all unique train and held-out instruction phrases into a single NPZ cache."""
     annotation = load_config(dataset_dir / "language" / "config.yaml")["config"]
     pools = annotation["paraphrases"]
     phrases = sorted(
@@ -32,6 +33,7 @@ def text_cache(encoder: FrozenSiglip, dataset_dir: Path, source: dict, output: P
 def vision_cache(
     encoder: FrozenSiglip, dataset_dir: Path, source: dict, output: Path, batch_size: int
 ) -> None:
+    """Encode every split episode's grayscale frames into an uncompressed per-episode archive."""
     split = load_split(dataset_dir / "splits" / "split.json", dataset_dir=dataset_dir)
     episodes = list(chain.from_iterable(split[name] for name in SPLIT_NAMES))
     with ZipFile(output, "w", compression=ZIP_STORED) as archive:

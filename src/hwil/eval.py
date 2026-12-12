@@ -98,7 +98,8 @@ def held_out_seeds(start: int, count: int, data_seeds: Iterable[int]) -> range:
 def build_online_batch(frames: Iterable[WorldFrame], normalizer: Normalizer) -> dict[str, Tensor]:
     """Use the dataset's history transform and normalization for a batch of one."""
     ego, neighbors, masks = zip(
-        *((frame.ego, frame.neighbors, frame.neighbor_mask) for frame in frames)
+        *((frame.ego, frame.neighbors, frame.neighbor_mask) for frame in frames),
+        strict=True,
     )
     inputs = build_history(np.stack(ego), np.stack(neighbors), np.stack(masks))
     normalized = normalizer.normalize_batch(inputs)
@@ -231,7 +232,7 @@ class Step:
 
 
 def _control_metrics(steps: Sequence[Step], dt: float) -> Config:
-    adjacent = list(zip(steps, steps[1:]))
+    adjacent = list(zip(steps, steps[1:], strict=False))
     return {
         "steps_survived": len(steps),
         "distance_m": sum(s.distance for s in steps),

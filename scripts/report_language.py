@@ -22,11 +22,13 @@ MODES = {
 
 
 def read_rows(path: Path) -> list[Config]:
+    """Read a UTF-8 CSV file into a list of row dictionaries."""
     with path.open(encoding="utf-8", newline="") as stream:
         return list(csv.DictReader(stream))
 
 
 def summarize_open(rows: list[Config], seeds: list[int]) -> list[Config]:
+    """Aggregate open-loop ADE/FDE mean and sample std across training seeds."""
     groups = defaultdict(list)
     for row in rows:
         groups[row["split"], row["mode"], row["label"]].append(row)
@@ -54,6 +56,7 @@ def summarize_open(rows: list[Config], seeds: list[int]) -> list[Config]:
 
 
 def summarize_closed(rows: list[Config], config: Config) -> list[Config]:
+    """Verify paired requests across ablations and compute closed-loop following and crash rates."""
     start, count = (config["evaluation"][key] for key in ("seed_start", "episodes"))
     expected = list(range(start, start + count))
     output = []
@@ -147,6 +150,7 @@ def mcnemar_maneuvers(rows: list[Config]) -> list[Config]:
 def plot(
     open_rows: list[Config], closed_rows: list[Config], output: Path, mode_names: dict[str, str]
 ) -> None:
+    """Render side-by-side open-loop ADE and closed-loop following bar charts."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -199,6 +203,7 @@ def plot(
 def closed_measurements(
     first: Path, tail: Path | None
 ) -> tuple[Config, list[Config], list[Config], str]:
+    """Load closed-loop episodes and probes, optionally merging a resumed tail run."""
     snapshot = load_config(first / "config.yaml")
     rows = read_rows(first / "episodes.csv")
     first_commit = snapshot["git"]["commit"][:7]
@@ -251,6 +256,7 @@ def closed_measurements(
 def write_report(
     open_run: Path, closed_run: Path, output: Path, closed_tail: Path | None = None
 ) -> None:
+    """Write the aggregate language CSV, Vietnamese Markdown report, and summary figure."""
     open_snapshot = load_config(open_run / "config.yaml")
     snapshot, episodes, probe_rows, closed_note = closed_measurements(closed_run, closed_tail)
     config = snapshot["config"]

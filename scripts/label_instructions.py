@@ -78,6 +78,7 @@ def distribution_markdown(
     split_sha256: str,
     config_path: Path,
 ) -> str:
+    """Format the Vietnamese Markdown table of per-split instruction counts."""
     totals = [distributions[name].total() for name in SPLIT_NAMES]
     rows = []
     for instruction in Instruction:
@@ -119,6 +120,7 @@ def distribution_markdown(
 
 
 def label_dataset(config_path: Path, data_root: Path, report_path: Path | None = None) -> Config:
+    """Label all splits atomically, fit the train-only tokenizer, and write the summary report."""
     started = perf_counter()
     config = load_inherited_config(config_path)
     dataset_config = load_dataset_config(config_path.parent / config["dataset_config"])

@@ -8,7 +8,7 @@ from statistics import mean, stdev
 
 from matplotlib.figure import Figure
 
-from hwil.config import resolve_data_root
+from hwil.config import Config, resolve_data_root
 from hwil.dataset import load_dataset_config
 from hwil.open_loop import score_constant_velocity
 
@@ -28,7 +28,7 @@ TABLE_HEADERS = (
 )
 
 
-def _read_runs(runs_dir, model, version, split_hash):
+def _read_runs(runs_dir: Path, model: str, version: str, split_hash: str) -> list[Config]:
     records = []
     for seed in SEEDS:
         path = runs_dir / model / f"seed{seed}" / "final_metrics.json"
@@ -46,7 +46,7 @@ def _read_runs(runs_dir, model, version, split_hash):
     return records
 
 
-def _summary_row(model, records, *, trained=True):
+def _summary_row(model: str, records: list[Config], *, trained: bool = True) -> Config:
     row = {
         "model": model,
         "seeds": len(records) if trained else 0,
@@ -65,14 +65,14 @@ def _summary_row(model, records, *, trained=True):
     return row
 
 
-def _write_tables(output_dir, version, split_hash, rows):
+def _write_tables(output_dir: Path, version: str, split_hash: str, rows: list[Config]) -> None:
     csv_path = output_dir / f"open_loop_{version}.csv"
     with csv_path.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
-    def format_metric(row, key, digits):
+    def format_metric(row: Config, key: str, digits: int) -> str:
         average, spread = row[f"{key}_mean"], row[f"{key}_std"]
         if average is None:
             return "—"
@@ -107,7 +107,7 @@ def _write_tables(output_dir, version, split_hash, rows):
     (output_dir / f"open_loop_{version}.md").write_text("\n".join(lines), encoding="utf-8")
 
 
-def _plot_curves(runs_dir, output_dir):
+def _plot_curves(runs_dir: Path, output_dir: Path) -> None:
     figure = Figure(figsize=(8.4, 3.1), layout="constrained")
     axes = figure.subplots(ncols=2, sharex=True, sharey=True)
     colors = ("#006DAA", "#C24B00", "#237A42")
