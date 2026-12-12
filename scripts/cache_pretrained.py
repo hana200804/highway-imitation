@@ -10,9 +10,9 @@ from zipfile import ZIP_STORED, ZipFile
 
 import numpy as np
 
-from hwil.config import load_config, resolve_data_root
+from hwil.config import compute_file_sha256, load_config, resolve_data_root
 from hwil.dataset import load_episode_npz
-from hwil.pretrained import FrozenSiglip, cache_path, cache_source, file_sha256
+from hwil.pretrained import FrozenSiglip, cache_path, cache_source
 from hwil.split import SPLIT_NAMES, episode_file, load_split, parse_episode_int_id
 from hwil.train import load_training_config
 
@@ -70,7 +70,7 @@ def main() -> None:
         with np.load(path, allow_pickle=False) as archive:
             if json.loads(str(archive["source"])) != source:
                 raise ValueError(f"An incompatible cache already exists: {path}")
-        print(json.dumps({**source, "embedding_sha256": file_sha256(path), "reused": True}))
+        print(json.dumps({**source, "embedding_sha256": compute_file_sha256(path), "reused": True}))
         return
     started = perf_counter()
     encoder = FrozenSiglip(config["pretrained"], args.device)
@@ -86,7 +86,7 @@ def main() -> None:
         json.dumps(
             {
                 **source,
-                "embedding_sha256": file_sha256(path),
+                "embedding_sha256": compute_file_sha256(path),
                 "wall_seconds": perf_counter() - started,
                 "reused": False,
             }

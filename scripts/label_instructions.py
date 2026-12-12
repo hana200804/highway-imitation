@@ -13,6 +13,7 @@ import numpy as np
 
 from hwil.config import Config, load_inherited_config, resolve_data_root, save_run_config
 from hwil.dataset import (
+    EGO_SPEED_INDEX,
     compute_file_sha256,
     load_dataset_config,
     load_episode_npz,
@@ -48,7 +49,7 @@ def label_split(
         numeric_id = parse_episode_int_id(episode_id)
         episode = load_episode_npz(episode_file(dataset_dir, episode_id), load_pixels=False)
         lanes = episode["ego_lane_index"]
-        speeds = episode["ego"][:, 3]
+        speeds = episode["ego"][:, EGO_SPEED_INDEX]
         indices, _, future = verified_window_indices(len(speeds), history_frames, prediction_steps)
         for t, last in zip(indices, future[:, -1], strict=True):
             window = LabelWindow(lanes[t : last + 1], speeds[t : last + 1])

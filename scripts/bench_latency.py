@@ -12,9 +12,9 @@ import torch
 from torch.utils.data import DataLoader, default_collate
 
 from hwil.config import Config, resolve_data_root
-from hwil.dataset import WindowDataset, compute_file_sha256, load_episode_npz, parse_episode_int_id
+from hwil.dataset import WindowDataset, compute_file_sha256, load_episode_npz
 from hwil.export import Predictor
-from hwil.split import load_split
+from hwil.split import episode_file, load_split
 from hwil.train import evaluate_policy
 
 DEFAULT_REPORT = Path(__file__).resolve().parents[1] / "results" / "latency_v1.md"
@@ -59,12 +59,8 @@ def load_test_data(
     # Keep the timed policy path fixed and include the controller on an accepted trajectory.
     skipped = 0
     for episode_id in test_ids:
-        stem = (
-            episode_id
-            if isinstance(episode_id, str)
-            else f"episode_{parse_episode_int_id(episode_id):06d}"
-        )
-        episode = load_episode_npz(directory / f"{stem}.npz")
+        episode_path = episode_file(directory, episode_id)
+        episode = load_episode_npz(episode_path)
         k = predictor.history_frames
         for end in range(k, len(episode["t"]) - predictor.prediction_steps + 1):
             history = {
@@ -73,7 +69,7 @@ def load_test_data(
             }
             if predictor.predict(history, now=float(history["t"][-1])).accepted:
                 replay = {
-                    "replay_episode": stem,
+                    "replay_episode": episode_path.stem,
                     "replay_last_frame": end - 1,
                     "skipped_histories": skipped,
                 }

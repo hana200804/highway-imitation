@@ -3,18 +3,14 @@
 import argparse
 import csv
 import json
-from math import comb, isclose
+from math import isclose
 from pathlib import Path
 from statistics import mean
 from time import perf_counter
 
 from hwil.config import git_provenance, load_config
+from hwil.eval_report import exact_mcnemar, match_cases
 from hwil.language import Instruction
-
-if __package__:
-    from .report_maneuver_ablation import match_cases
-else:
-    from report_maneuver_ablation import match_cases
 
 REPO = Path(__file__).resolve().parents[1]
 CANDIDATES = ("gain07", "gain09")
@@ -82,9 +78,7 @@ def summarize(episodes: list[dict], control: list[dict], arm: str, seed: int | s
         accepted = [(a, b) for a, b in pairs if a["instruction_accepted"] == "True"]
         gains = sum(a["followed"] == "False" and b["followed"] == "True" for a, b in accepted)
         losses = sum(a["followed"] == "True" and b["followed"] == "False" for a, b in accepted)
-        discordant = gains + losses
-        tail = sum(comb(discordant, k) for k in range(min(gains, losses) + 1))
-        p = min(1.0, 2 * tail / 2**discordant)
+        p = exact_mcnemar(gains, losses)
         rows.append(
             {
                 "training_seed": seed,

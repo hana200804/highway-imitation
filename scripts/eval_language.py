@@ -7,7 +7,6 @@ from collections.abc import Iterable, Iterator, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from random import Random
 from time import perf_counter
 
 import torch
@@ -24,9 +23,14 @@ from hwil.language import (
     Reason,
     ValidatorConfig,
     WordTokenizer,
-    sample_paraphrase,
 )
-from hwil.language_eval import BenchmarkInstructionValidator, InstructionRollout, instruction_scene
+from hwil.language_eval import (
+    BenchmarkInstructionValidator,
+    InstructionRollout,
+)
+from hwil.language_eval import (
+    select_feasible_request as choose_request,
+)
 from hwil.language_open_loop import score_language_split
 from hwil.open_loop import held_out_loaders
 from hwil.pixels import PIXEL_POLICY_TYPES
@@ -131,20 +135,6 @@ def open_loop_rows(
         print(f"Open loop complete for training seed {seed}", flush=True)
 
 
-def choose_request(
-    env: AbstractEnv, preferred: int, pools: Config, validator: InstructionValidator, seed: int
-) -> str:
-    labels = tuple(Instruction)
-    ego, scene = instruction_scene(env)
-    rng = Random(seed)
-    for label in labels[preferred:] + labels[:preferred]:
-        text = sample_paraphrase(label, pools, rng)
-        decision = validator.assess(text, ego, scene)
-        if decision.accepted or decision.reason == Reason.INVALID_SCENE:
-            return text
-    raise ValueError("The held-out pool must have an accepted KEEP_LANE phrase")
-
-
 def prepare_probe(env: AbstractEnv, reason: Reason, gap: float) -> None:
     ego = env.vehicle
     if reason == Reason.AT_SPEED_LIMIT:
@@ -222,6 +212,7 @@ def closed_loop_rows(
             }
 
             def source(env: AbstractEnv, text: str = PROBES[reason]) -> str:
+                del env
                 return text
 
             setup = partial(prepare_probe, reason=reason, gap=closed["probe_gap_m"])
