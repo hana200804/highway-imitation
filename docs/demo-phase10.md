@@ -26,7 +26,7 @@ Mở [`notebooks/demo_phase10_colab.ipynb`](../notebooks/demo_phase10_colab.ipyn
    - Kiểm tra `CHECKPOINT_REL_PATH` không để trống và gắn Google Drive vào `/content/drive` qua `google.colab.drive.mount` khi đang chạy trong Colab (bỏ qua an toàn khi chạy ngoài Colab kể cả khi không cài gói `google`).
    - Việc phân giải đường dẫn đầy đủ, chặn URL ngoài và kiểm tra tính tương thích checkpoint được thực hiện tập trung tại `notebooks/demo_phase10.py`.
 3. **Ô 3 — Đồng bộ `REPO_REF` và cài môi trường (`setup`):**
-   - Clone repo (nếu chưa có), luôn chạy `git fetch --tags --prune origin` trước khi `git checkout --detach` theo `REPO_REF` để các lần chạy lại luôn nhận ref mới, và in commit hash đã giải phân giải.
+   - Clone repo (nếu chưa có), luôn chạy `git fetch --tags --prune origin` trước khi `git checkout --detach` theo `REPO_REF` để các lần chạy lại luôn nhận ref mới, và in commit hash đã phân giải.
    - Cài `uv==0.13.7`, tạo/tái sử dụng môi trường Python 3.12 (`uv venv --allow-existing --python 3.12`) và cài `-r requirements.txt -e .` theo đúng quy trình trong [`docs/colab-phase10.md`](colab-phase10.md).
    - Đặt `MPLBACKEND=Agg` và 1 luồng CPU (`OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1`). Riêng `SDL_VIDEODRIVER=offscreen` **chỉ đặt trên Linux** (bao gồm Colab); trên Windows phải để trống `SDL_VIDEODRIVER` và `OFFSCREEN_RENDERING` theo [`docs/pixel-observation.md`](pixel-observation.md), sau đó xác nhận driver SDL không phải `dummy` (và đúng là `offscreen` trên Linux) cùng PyTorch bản CPU.
 4. **Ô 4 — Chạy đối chiếu và hiển thị đầu ra (`run-demo`):**

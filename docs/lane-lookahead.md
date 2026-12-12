@@ -1,5 +1,7 @@
 # EXP-27 — Tăng tầm nhìn trước của Pure Pursuit khi đổi làn
 
+## Mục tiêu
+
 Trong replay của EXP-24, waypoint cuối của một lệnh sang phải có độ lệch
 ngang +3,65 m, còn điểm đích Pure Pursuit gần −0,02 m. Với tốc độ 25 m/s và
 cấu hình gốc, tầm nhìn trước là 12,5 m, nằm trong phần đầu quỹ đạo dự đoán.
@@ -9,7 +11,7 @@ lên toàn bộ năm lớp lệnh, va chạm, quãng đường và mức can thi
 `SafetyLayer`.
 [Chẩn đoán và replay EXP-24](exp24-maneuver-diagnostics.md)
 
-## Phương pháp
+## Thiết kế
 
 Dùng ba checkpoint EXP-24 gốc (seed 0, 1 và 2). Chạy Colab CPU High-RAM,
 mật độ `normal`, chế độ lệnh đúng. Thay hệ số
@@ -64,7 +66,7 @@ luyện, cần xem kết quả McNemar của từng seed riêng bên cạnh bả
 | 2 | 18/35 → 26/35 (13/5, p = 0,09625244140625) | 0/15 → 13/15 (13/0, p = 0,000244140625) | 18/20 → 13/20 (0/5, p = 0,0625) | 8 → 6 |
 | Cộng gộp | 39/105 → 90/105 (56/5, p = 5,645556938604912 × 10⁻¹²) | 12/45 → 43/45 (31/0, p = 9,313225746154785 × 10⁻¹⁰) | 27/60 → 47/60 (25/5, p = 0,00032491423189640045) | 23 → 24 |
 
-## Phân tích đánh đổi và kết luận
+## Kết luận
 
 Tăng `lookahead_gain_s` lên 0,9 s nâng mạnh tỷ lệ hoàn tất đổi làn cộng
 gộp (39/105 → 90/105, đạt ý nghĩa thống kê ở seed 0 và seed 1, chưa đạt
@@ -111,7 +113,9 @@ Bước tiếp theo cần kiểm tra replay từng bước và mã từ chối c
 đạo dự đoán ở bước sau rơi ngoài vùng chấp nhận gia tốc/chuyển động ngang)
 trước khi áp dụng hoặc điều chỉnh thêm.
 
-## Nguồn gốc và hiện vật
+## Tái lập
+
+### Nguồn gốc và hiện vật
 
 Colab chạy tại commit sạch `23bc55f`
 (`23bc55f71c74ce01e341923edf6e86977853a702`) với trình điều khiển hiển thị
@@ -151,7 +155,7 @@ trên toàn bộ 15 `config.yaml`) để bổ sung `KEEP_LANE`, `SLOW_DOWN` và
 [Tập chọn](../results/lane_lookahead_selection_v1.csv) ·
 [Tập xác nhận](../results/lane_lookahead_test_v1.csv)
 
-## Tái lập trên Colab
+### Lệnh tái lập trên Colab
 
 Khôi phục các checkpoint EXP-23/24 và `datasets/v2-pixels` theo hướng dẫn
 Phase 10. Đặt `HWIL_DATA_ROOT` trỏ tới thư mục khôi phục. Chạy từ checkout
