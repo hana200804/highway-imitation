@@ -12,16 +12,11 @@ import torch
 from hwil.config import Config, load_config, resolve_data_root
 from hwil.controller import load_controller_config
 from hwil.data import EVAL_SEED_START, collect_episode, load_data_config
-from hwil.dataset import (
-    build_window,
-    compute_file_sha256,
-    load_episode_npz,
-    parse_episode_int_id,
-)
+from hwil.dataset import build_window, compute_file_sha256, load_episode_npz
 from hwil.eval import evaluate_episode
 from hwil.export import Prediction, Predictor
 from hwil.language import EgoState, InstructionValidator, Scene, ValidatorConfig, WordTokenizer
-from hwil.split import load_split
+from hwil.split import load_split, parse_episode_int_id
 
 _REPO = Path(__file__).resolve().parents[1]
 _RAW_FIELDS = ("t", "ego", "neighbors", "neighbor_mask")
