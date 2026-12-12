@@ -24,6 +24,19 @@ def _straight_waypoints(speed_mps: float, n: int = 10, dt: float = 0.2) -> np.nd
     return waypoints
 
 
+def test_controller_config_loads_only_the_immediate_parent(tmp_path):
+    (tmp_path / "parent.yaml").write_text(
+        "extends: missing.yaml\nsafety: {max_obs_age_s: 0.3}\n", encoding="utf-8"
+    )
+    child = tmp_path / "child.yaml"
+    child.write_text("extends: parent.yaml\nsafety: {max_obs_age_s: 0.2}\n", encoding="utf-8")
+
+    assert load_controller_config(child) == {
+        "extends": "missing.yaml",
+        "safety": {"max_obs_age_s": 0.2},
+    }
+
+
 def test_controller_limits_and_rate_limits_on_random_and_extreme_waypoints():
     cfg = load_controller_config(CONTROLLER_CONFIG_PATH)
     controller = PurePursuitController.from_config(cfg)

@@ -15,6 +15,7 @@ import numpy as np
 import torch
 from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.envs.common.action import ContinuousAction
+from highway_env.vehicle.kinematics import Vehicle
 from torch import Tensor, nn
 
 from hwil.config import Config, load_inherited_config
@@ -353,6 +354,7 @@ def _emit_step_diagnostics(
     step: int,
     horizon: int,
     env: AbstractEnv,
+    ego: Vehicle,
     driver: LearnedDriver | None,
     recorded: Step,
     terminated: bool,
@@ -388,7 +390,6 @@ def _emit_step_diagnostics(
             if driver is not None and driver.last_waypoints is not None
             else None
         )
-        crashed = env.vehicle.crashed
         observer(
             StepTelemetry(
                 step=step,
@@ -398,8 +399,10 @@ def _emit_step_diagnostics(
                 safety_reason=driver.last_reason if driver is not None else None,
                 command=command,
                 recorded=recorded,
-                terminated=bool(terminated or crashed),
-                truncated=bool(truncated or (step == horizon and not terminated and not crashed)),
+                terminated=bool(terminated or ego.crashed),
+                truncated=bool(
+                    truncated or (step == horizon and not terminated and not ego.crashed)
+                ),
             )
         )
 
@@ -485,6 +488,7 @@ def evaluate_episode(
                     step=step,
                     horizon=horizon,
                     env=env,
+                    ego=ego,
                     driver=driver,
                     recorded=recorded,
                     terminated=terminated,

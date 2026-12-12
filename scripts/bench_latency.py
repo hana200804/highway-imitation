@@ -73,7 +73,9 @@ def load_test_data(
             }
             if predictor.predict(history, now=float(history["t"][-1])).accepted:
                 replay = {
-                    "replay_episode": episode_path.stem,
+                    "replay_episode": episode_id
+                    if isinstance(episode_id, str)
+                    else episode_path.stem,
                     "replay_last_frame": end - 1,
                     "skipped_histories": skipped,
                 }
