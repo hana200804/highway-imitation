@@ -1,9 +1,13 @@
-# Language-Conditioned Imitation Learning for Highway Driving: from Behavior Cloning to DAgger
+# Hướng dẫn kỹ thuật về học bắt chước để lái xe trên cao tốc
+
+[Giới thiệu dự án](README.md) · [Tóm tắt kết quả](docs/portfolio.md) · [Nhật ký thí nghiệm](docs/EXPERIMENTS.md) · [Sơ đồ xử lý](docs/figures/pipeline.png)
 
 [![CI](https://github.com/hana200804/highway-imitation/actions/workflows/ci.yml/badge.svg)](https://github.com/hana200804/highway-imitation/actions/workflows/ci.yml)
 [![Mở trong Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hana200804/highway-imitation/blob/v1.0/notebooks/demo_colab.ipynb)
 
-Dự án xây dựng chính sách lái cao tốc **có điều kiện theo ngôn ngữ** trên `highway-env` (`K = 5` khung lịch sử → `N = 10` waypoint trong hệ tọa độ xe chủ → `SafetyLayer` → bộ điều khiển Pure Pursuit/PID), đi từ dữ liệu chuyên gia quy tắc IDM/MOBIL đến Behavior Cloning, DAgger, Transformer có prefix ngôn ngữ, gói suy luận CPU và các thử nghiệm mở rộng với ảnh xám (`160×64`) cùng encoder SigLIP cố định (`EXP-01`–`EXP-28`). Mọi kết quả—bao gồm cả các giả thuyết bị bác bỏ, kết quả đánh đổi và nhiễu thực nghiệm—được ghi chép trung thực trong [nhật ký thí nghiệm](docs/EXPERIMENTS.md) và tóm tắt hai trang tại [docs/portfolio.md](docs/portfolio.md); đây là chính sách dựa trên môi trường mô phỏng, **không phải** hệ VLA đầy đủ có cảm biến camera/LiDAR thực tế. Xem [sơ đồ luồng xử lý](docs/figures/pipeline.png) · [hướng dẫn Colab](notebooks/README.md) · [demo Phase 10](docs/demo-phase10.md).
+Dự án dùng dữ liệu của chuyên gia IDM/MOBIL trong mô phỏng để huấn luyện mô hình dự đoán quỹ đạo. Năm khung quan sát gần nhất cho phép mô hình dự đoán mười vị trí tiếp theo trong hệ tọa độ của xe. Bộ lọc `SafetyLayer` kiểm tra quỹ đạo trước khi bộ điều khiển Pure Pursuit và PID tính góc lái và gia tốc.
+
+[Bản v1.0](notebooks/README.md) sử dụng trạng thái chuyển động của xe. [Bản thử nghiệm với ảnh](docs/demo-phase10.md) sử dụng ảnh xám mô phỏng, tốc độ xe và chỉ dẫn. Toàn bộ kết quả đến từ mô phỏng.
 
 ## Luồng xử lý
 

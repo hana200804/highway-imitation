@@ -1,42 +1,33 @@
-# Highway Driving with Language-Conditioned Imitation Learning
+# Học bắt chước để lái xe trên cao tốc theo chỉ dẫn
 
-[Tiếng Việt](README.vi.md) · [Portfolio summary](docs/portfolio.md) · [Experiment log](docs/EXPERIMENTS.md) · [Inference contract](docs/io-contract.md)
+[Tóm tắt dự án](docs/portfolio.md) · [Hướng dẫn kỹ thuật](README.vi.md) · [Nhật ký thí nghiệm](docs/EXPERIMENTS.md) · [Đầu vào và đầu ra](docs/io-contract.md)
 
-A PyTorch project that learns highway-driving trajectories from IDM/MOBIL demonstrations in `highway-env`. It evaluates Behavior Cloning against DAgger in closed loop and tests instruction-conditioned driving from vehicle states and synthetic grayscale frames. Driving behavior is evaluated in simulation.
+Xe có thể học cách lái từ các tình huống mẫu và làm theo yêu cầu đổi làn hay điều chỉnh tốc độ đến đâu? Dự án dùng PyTorch để học từ cách lái của mô hình chuyên gia IDM/MOBIL trên đường cao tốc mô phỏng trong `highway-env`.
 
-![Closed-loop replay of a Behavior Cloning Transformer rear-ending another vehicle](results/gifs/normal_100000_transformer_seed1.gif)
+Cứ 0,2 giây, mô hình dùng năm khung quan sát gần nhất để dự đoán mười điểm trên quỹ đạo trong hai giây tiếp theo. Bộ điều khiển Pure Pursuit tính góc lái, còn PID tính gia tốc. Nếu quỹ đạo không vượt qua bước kiểm tra, hệ thống kích hoạt phanh dự phòng. [Xem sơ đồ xử lý](docs/figures/pipeline.png)
 
-At step 15, the Transformer rear-ends another vehicle after its predicted waypoints pass a filter that checks ego kinematics alone. [Replay notes and other cases](results/gifs/README.md)
+## Chạy thử trên Google Colab
 
-## Pipeline
+- **[Bản v1.0](https://colab.research.google.com/github/hana200804/highway-imitation/blob/v1.0/notebooks/demo_colab.ipynb)** dùng dữ liệu vị trí và vận tốc. Chọn CPU rồi chạy các ô theo thứ tự. Nếu máy chủ trả về lỗi 404 khi tải [gói mô hình](https://github.com/hana200804/highway-imitation/releases/tag/v1.0), chương trình sẽ huấn luyện nhanh một mô hình nhỏ. [Hướng dẫn chạy](notebooks/README.md)
+- **[Bản dùng ảnh mô phỏng](notebooks/demo_phase10_colab.ipynb)** so sánh hai lượt chạy cùng tình huống, một lượt có lệnh đúng và một lượt để trống lệnh. Mô hình nhận năm ảnh xám `160 × 64`, tốc độ xe và chỉ dẫn tiếng Anh đã chuẩn hóa theo quy tắc. Cần có sẵn tệp trọng số EXP-24 để tải lên Colab hoặc đọc từ Google Drive. [Hướng dẫn chuẩn bị](docs/demo-phase10.md)
 
-```text
-IDM/MOBIL demonstrations → episode-level splits → Behavior Cloning → DAgger for kinematics
-5 observed frames [+ optional instruction] → policy → 10 ego-frame waypoints
-  → SafetyLayer → Pure Pursuit steering + PID acceleration, or fallback braking
-  → simulator action → next observation
-```
+## Ba kết quả chính
 
-The policy updates at 5 Hz and predicts a two-second trajectory. The Phase 10 instruction-conditioned variant combines five synthetic `160 × 64` grayscale frames, ego speed, and rule-normalized English commands. [Pipeline diagram](docs/figures/pipeline.png)
-
-## Try the demos
-
-| Demo | What you need |
+| Câu hỏi | Kết quả trong mô phỏng |
 | --- | --- |
-| [v1.0 on Colab](https://colab.research.google.com/github/hana200804/highway-imitation/blob/v1.0/notebooks/demo_colab.ipynb) | CPU runtime. Loads the [v1.0 kinematics release](https://github.com/hana200804/highway-imitation/releases/tag/v1.0), with a quick-training fallback if the download returns HTTP 404. [Notebook guide](notebooks/README.md) |
-| [Phase 10 on Colab](https://colab.research.google.com/github/hana200804/highway-imitation/blob/main/notebooks/demo_phase10_colab.ipynb) | CPU runtime and your compatible EXP-24 `best.pt` on mounted Google Drive. The checkpoint includes the train statistics and `word-canonical-v1` tokenizer. The demo compares correct and empty instructions on one scenario seed. [Setup and checkpoint requirements](docs/demo-phase10.md) |
+| Mô hình dự đoán quỹ đạo chính xác đến đâu? | Trên tập kiểm tra v1, sai số vị trí trung bình (ADE) của Transformer dùng năm khung là **0,1332 m**, của MLP dùng một khung là **0,1739 m** và của phương pháp giả định vận tốc không đổi là **0,2199 m**. Hai mô hình học máy được lấy trung bình qua ba lần huấn luyện. Chúng khác nhau cả về kiến trúc lẫn số khung đầu vào. [Bảng sai số](results/open_loop_v1.md) |
+| Bổ sung dữ liệu từ các tình huống xe tự lái có giúp giảm va chạm? | So với học bắt chước trực tiếp, sau ba vòng DAgger, tỷ lệ va chạm trung bình giảm từ **32,33% xuống 28,33%** khi mật độ bình thường và tăng từ **68,33% lên 78,67%** khi đường đông. Mỗi lần huấn luyện được đánh giá trên cùng 100 tình huống ở mỗi mật độ. Kết quả dao động lớn giữa ba lần huấn luyện. [Kết quả DAgger](results/dagger_v1.md) |
+| Xe có làm theo chỉ dẫn khi quan sát ảnh? | Trong bốn giây sau khi nhận lệnh, mô hình EXP-24 hoàn thành **32/80** thao tác với lệnh đúng, **19/80** với lệnh ngẫu nhiên và **21/80** khi để trống. Ngay cả khi nhận lệnh đúng, xe vẫn thất bại ở cả 20 lượt chuyển làn sang phải và 25 lượt tăng tốc. Phép thử dùng một bộ trọng số duy nhất. [Kết quả EXP-24](results/language_pixels_v2.md) |
 
-## Three results
+## Vì sao cần kiểm tra khi xe tự lái?
 
-| Evaluation | Result and caveat |
-| --- | --- |
-| Open-loop waypoint error | On the held-out v1 set, average displacement error (ADE) was **0.1332 m** for the five-frame Transformer, **0.1739 m** for the one-frame MLP, and **0.2199 m** for constant velocity. The learned-model results are means across three training seeds. The comparison varies both architecture and history length, and measures prediction error on recorded inputs. [Open-loop results](results/open_loop_v1.md) |
-| DAgger in closed loop | From Behavior Cloning to DAgger round 3, mean collision rates fell from **32.33% to 28.33%** in normal traffic and rose from **68.33% to 78.67%** in dense traffic. The comparison pairs 100 environment seeds per density and training seed, with substantial variation across the three training seeds. [DAgger results](results/dagger_v1.md) |
-| EXP-24 instruction conditioning | In paired four-second tests in normal traffic, the checkpoint from training seed 0 completed **32/80** requested maneuvers with correct instructions, **19/80** with randomized instructions, and **21/80** with empty instructions. With correct instructions, right lane changes reached **0/20** and speed-ups **0/25**. A rule-based parser handles paraphrases. [EXP-24 results](results/language_pixels_v2.md) |
+![Xe do Transformer điều khiển đâm vào đuôi xe phía trước ở bước 15](results/gifs/normal_100000_transformer_seed1.gif)
 
-## Local quickstart
+Ở bước 15, xe đâm vào đuôi xe phía trước dù quỹ đạo đã vượt qua bộ lọc. Bộ lọc chỉ kiểm tra khả năng chuyển động của chính xe đang điều khiển. Để đánh giá nguy cơ va chạm, cần xét cả chuyển động của các xe xung quanh. [Xem lại các tình huống khác](results/gifs/README.md)
 
-Install Python 3.12 and `uv`. The pinned PyTorch CPU build supports this setup on Linux and Windows.
+## Chạy trên máy cá nhân
+
+Cài Python 3.12 và `uv`. Trên Linux, chạy các lệnh sau.
 
 ```bash
 git clone https://github.com/hana200804/highway-imitation.git
@@ -46,4 +37,4 @@ uv pip install --python .venv/bin/python -r requirements.txt -e ".[dev]"
 .venv/bin/python -m pytest -q
 ```
 
-In Windows PowerShell, use `.\.venv\Scripts\python.exe` for both paths to Python. Data and checkpoints live under `HWIL_DATA_ROOT` (default `./data`). [Training and evaluation commands](README.vi.md#tái-lập-trên-linux-và-windows)
+Trên Windows, thay cả hai đường dẫn tới Python bằng `.\.venv\Scripts\python.exe` trong PowerShell. Dữ liệu và trọng số nằm trong thư mục `HWIL_DATA_ROOT`, mặc định là `./data`. [Các lệnh huấn luyện và đánh giá trên Linux và Windows](README.vi.md#tái-lập-trên-linux-và-windows)
