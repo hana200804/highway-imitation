@@ -1,8 +1,8 @@
-# Tóm tắt Portfolio — `highway-imitation`
+# Tóm tắt dự án — `highway-imitation`
 
-**Chính sách lái cao tốc học bắt chước có điều kiện ngôn ngữ: từ Behavior Cloning đến DAgger, đầu vào ảnh và encoder tiền huấn luyện**
+**Học lái xe trên cao tốc từ dữ liệu mẫu và chỉ dẫn bằng ngôn ngữ**
 
-> **Phạm vi trung thực:** Đây là **chính sách lái xe có điều kiện theo ngôn ngữ** trên bộ mô phỏng `highway-env` với chuyên gia quy tắc (`IDM/MOBIL`) — **không phải** hệ VLA đầy đủ có cảm biến camera/LiDAR thực tế. Dự án nhấn mạnh quy trình kỹ thuật ML tái lập được, đánh giá *closed-loop*, báo cáo trung thực mọi kết quả âm tính/bị nhiễu/đánh đổi (`EXP-01`–`EXP-28`) và đóng gói suy luận độ trễ thấp trên CPU.
+> **Phạm vi mô phỏng.** Đây là **chính sách lái xe có điều kiện theo ngôn ngữ** trên bộ mô phỏng `highway-env` với chuyên gia quy tắc (`IDM/MOBIL`) — **không phải** hệ VLA đầy đủ có cảm biến camera/LiDAR thực tế. Dự án nhấn mạnh quy trình kỹ thuật ML tái lập được, đánh giá vòng kín, báo cáo trung thực mọi kết quả âm tính/bị nhiễu/đánh đổi (`EXP-01`–`EXP-28`) và đóng gói suy luận độ trễ thấp trên CPU.
 
 ## 1. Bài toán, kiến trúc và tiến trình triển khai
 
@@ -25,7 +25,7 @@ Lịch sử K=5 khung (0,8 s) [+ Chỉ dẫn tiếng Anh qua InstructionValidato
 
 Số liệu trích trực tiếp từ lần chạy thật (trung bình ± độ lệch chuẩn mẫu qua 3 seed `0, 1, 2` và 100 seed ghép cặp `100000–100099`, trừ khi ghi rõ).
 
-### Open-loop (`test v1`, 5.304 cửa sổ) và Closed-loop (`normal` / `dense`)
+### Dự đoán trên 5.304 mẫu kiểm tra và lái xe trong mô phỏng ở hai mật độ giao thông
 
 | Chính sách | ADE / FDE test `v1` (m) | `normal`: Va chạm (%) / Quãng đường (m) | `dense`: Va chạm (%) / Quãng đường (m) | Nguồn |
 |---|---:|---:|---:|---|

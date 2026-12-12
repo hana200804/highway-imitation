@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 from importlib import import_module
+from io import BytesIO
 from pathlib import Path
 from random import Random
 
@@ -36,6 +37,7 @@ from notebooks.demo_phase10 import (
     show_parser_canonicalization,
     validate_phase10_checkpoint,
 )
+from scripts import phase10_release
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 
@@ -564,6 +566,7 @@ def test_phase10_notebook_has_clean_outputs_offscreen_driver_and_valid_imports()
     assert 'sys.platform.startswith("linux")' in cell3_code
     assert 'ENV["SDL_VIDEODRIVER"] = "offscreen"' in cell3_code
     assert "if INSTRUCTION_OVERRIDE is not None:" in cell4_code
+    assert '"download", "--url", RELEASE_URL' in cell4_code
     assert "MyDrive/hwil-phase10-backup" in joined_code
     assert "urlopen" not in joined_code
     assert "results/language_pixels_v2.md" in joined_markdown
@@ -584,3 +587,68 @@ def test_phase10_notebook_has_clean_outputs_offscreen_driver_and_valid_imports()
                 loaded = import_module(module)
                 for name in statement.names:
                     assert hasattr(loaded, name.name), f"{module}.{name.name} does not exist"
+
+
+def test_notebook_release_and_local_sources_skip_google_drive(monkeypatch, tmp_path):
+    notebook_path = CONFIGS.parent / "notebooks" / "demo_phase10_colab.ipynb"
+    notebook = json.loads(notebook_path.read_text(encoding="utf-8"))
+    cells = {cell["id"]: "".join(cell["source"]) for cell in notebook["cells"]}
+    monkeypatch.setenv("HWIL_PHASE10_RELEASE_URL", "https://project.example/exp24.pt")
+    monkeypatch.delenv("HWIL_PHASE10_LOCAL_CHECKPOINT", raising=False)
+
+    def unexpected_drive_lookup(*args):
+        pytest.fail("A release asset or local file must skip Drive discovery")
+
+    monkeypatch.setattr("importlib.util.find_spec", unexpected_drive_lookup)
+    state = {}
+    exec(cells["config"], state)
+    exec(cells["mount-drive"], state)
+
+    monkeypatch.delenv("HWIL_PHASE10_RELEASE_URL")
+    exec(cells["config"], state)
+    assert state["RELEASE_URL"].endswith("/releases/download/exp24-demo/exp24-seed0-best.pt")
+    exec(cells["mount-drive"], state)
+
+    source = tmp_path / "custom.pt"
+    source.touch()
+    monkeypatch.setenv("HWIL_PHASE10_LOCAL_CHECKPOINT", str(source))
+    exec(cells["config"], state)
+    exec(cells["mount-drive"], state)
+
+
+def test_release_download_verifies_before_install_and_reuses_cache(monkeypatch, tmp_path):
+    source = tmp_path / "expected.pt"
+    source.write_bytes(b"release bytes")
+    digest = phase10_release.file_sha256(source)
+    output = tmp_path / "cache" / "best.pt"
+
+    class Opener:
+        payload = b"corrupt download"
+        calls = 0
+
+        def open(self, url, *, timeout):
+            assert url == "https://project.example/exp24.pt"
+            assert timeout > 0
+            self.calls += 1
+            return BytesIO(self.payload)
+
+    opener = Opener()
+    monkeypatch.setattr(phase10_release, "build_opener", lambda *args: opener)
+    url = "https://project.example/exp24.pt"
+    output.parent.mkdir()
+    output.write_bytes(b"stale cache")
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        phase10_release.download_checkpoint(url, digest, output)
+    assert output.read_bytes() == b"stale cache"
+    assert list(output.parent.iterdir()) == [output]
+
+    opener.payload = source.read_bytes()
+    assert phase10_release.download_checkpoint(url, digest, output) == output
+    assert output.read_bytes() == source.read_bytes()
+    assert phase10_release.download_checkpoint(url, digest.upper(), output) == output
+    assert opener.calls == 2
+
+    with pytest.raises(ValueError, match="HTTPS"):
+        phase10_release.download_checkpoint(url.replace("https", "http"), digest, output)
+    with pytest.raises(ValueError, match="64 hexadecimal"):
+        phase10_release.download_checkpoint(url, "bad digest", output)
