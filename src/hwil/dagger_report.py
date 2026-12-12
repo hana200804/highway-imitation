@@ -102,9 +102,79 @@ def _plot(rows: list[Config], path: Path) -> None:
     plt.close(fig)
 
 
+def _render_markdown(
+    provenance: Config,
+    evaluation: Config,
+    baseline: list[Config],
+    summaries: list[Config],
+    rows: list[Config],
+) -> str:
+    total = sum(item["seconds"] for item in summaries)
+    start, count = evaluation["seed_start"], evaluation["episodes"]
+    seeds = ", ".join(str(seed) for seed in evaluation["training_seeds"])
+    lines = [
+        "# Kết quả DAgger trên v1",
+        "",
+        f"Chạy từ commit `{provenance['git']['commit'][:7]}`. "
+        f"Tổng thời gian các vòng là {total:.2f} s ({total / 60:.2f} phút).",
+        f"Đánh giá mỗi cấu hình trên {count} seed môi trường `{start}`–`{start + count - 1}` "
+        f"ở cả hai mật độ của Phase 5. BC và vòng cuối dùng seed huấn luyện {seeds}.",
+        "Các vòng giữa dùng seed 0. Số sau dấu ± là độ lệch chuẩn mẫu giữa các seed huấn luyện.",
+        "",
+        "| Vòng | Mật độ | Beta | Episode thêm / tổng train | Cửa sổ thêm / tổng train | "
+        "ADE val (m) | Va chạm (%) | Quãng đường (m) | Jerk (m/s³) | Fallback (%) |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for row in rows:
+        iteration = row["iteration"] or "BC"
+        ade = f"{row['val_ade_mean']:.4f}"
+        if row["val_ade_std"] is not None:
+            ade += f" ± {row['val_ade_std']:.4f}"
+        metrics = " | ".join(_number(row[f"{key}_mean"], row[f"{key}_std"]) for key in _METRICS)
+        lines.append(
+            f"| {iteration} | {row['traffic']} | {row['beta']:g} | "
+            f"{row['episodes_added']} / {row['train_episodes']} | "
+            f"{row['windows_added']} / {row['train_windows']} | {ade} | {metrics} |"
+        )
+    lines.extend(
+        [
+            "",
+            "![Va chạm và quãng đường theo vòng DAgger](figures/dagger_v1.png)",
+            "",
+            "| Vòng | Va chạm khi thu thập | Thu thập (s) | Huấn luyện (s) "
+            "| Đánh giá (s) | Tổng (s) |",
+            "|---|---:|---:|---:|---:|---:|",
+        ]
+    )
+    for summary in summaries:
+        train_seconds = sum(row["seconds"] for row in summary["training"])
+        lines.append(
+            f"| {summary['iteration']} | {summary['counts']['crash_episodes']} | "
+            f"{summary['collection_seconds']:.2f} | {train_seconds:.2f} | "
+            f"{summary['evaluation_seconds']:.2f} | {summary['seconds']:.2f} |"
+        )
+    lines.extend(
+        [
+            "",
+            "## Đối chiếu seed va chạm ở vòng cuối",
+            "",
+            "Mỗi cặp giữ nguyên mật độ, seed huấn luyện và seed môi trường.",
+            "Một seed được tính là hết va chạm khi BC va chạm và vòng cuối không ghi nhận va chạm.",
+            "",
+            "| Mật độ | Seed huấn luyện | Hết va chạm (seed môi trường) | "
+            "Vẫn va chạm (seed môi trường) | Va chạm mới |",
+            "|---|---:|---|---|---:|",
+            *_failure_rows(baseline, summaries[-1]["episodes"]),
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def write_dagger_report(
     data_root: Path, results_dir: Path, provenance: Config, summaries: list[Config]
 ) -> None:
+    """Write the aggregate CSV, comparison plot, and Vietnamese Markdown report for DAgger."""
     config = provenance["config"]
     evaluation = provenance["evaluation"]["evaluation"]
     baseline = _baseline_episodes(data_root / config["dagger"]["baseline_episodes"])
@@ -181,64 +251,5 @@ def write_dagger_report(
         writer.writeheader()
         writer.writerows(rows)
     _plot(rows, results_dir / "figures" / "dagger_v1.png")
-
-    total = sum(item["seconds"] for item in summaries)
-    start, count = evaluation["seed_start"], evaluation["episodes"]
-    seeds = ", ".join(str(seed) for seed in evaluation["training_seeds"])
-    lines = [
-        "# Kết quả DAgger trên v1",
-        "",
-        f"Chạy từ commit `{provenance['git']['commit'][:7]}`. "
-        f"Tổng thời gian các vòng là {total:.2f} s ({total / 60:.2f} phút).",
-        f"Đánh giá mỗi cấu hình trên {count} seed môi trường `{start}`–`{start + count - 1}` "
-        f"ở cả hai mật độ của Phase 5. BC và vòng cuối dùng seed huấn luyện {seeds}.",
-        "Các vòng giữa dùng seed 0. Số sau dấu ± là độ lệch chuẩn mẫu giữa các seed huấn luyện.",
-        "",
-        "| Vòng | Mật độ | Beta | Episode thêm / tổng train | Cửa sổ thêm / tổng train | "
-        "ADE val (m) | Va chạm (%) | Quãng đường (m) | Jerk (m/s³) | Fallback (%) |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
-    ]
-    for row in rows:
-        iteration = row["iteration"] or "BC"
-        ade = f"{row['val_ade_mean']:.4f}"
-        if row["val_ade_std"] is not None:
-            ade += f" ± {row['val_ade_std']:.4f}"
-        metrics = " | ".join(_number(row[f"{key}_mean"], row[f"{key}_std"]) for key in _METRICS)
-        lines.append(
-            f"| {iteration} | {row['traffic']} | {row['beta']:g} | "
-            f"{row['episodes_added']} / {row['train_episodes']} | "
-            f"{row['windows_added']} / {row['train_windows']} | {ade} | {metrics} |"
-        )
-    lines.extend(
-        [
-            "",
-            "![Va chạm và quãng đường theo vòng DAgger](figures/dagger_v1.png)",
-            "",
-            "| Vòng | Va chạm khi thu thập | Thu thập (s) | Huấn luyện (s) "
-            "| Đánh giá (s) | Tổng (s) |",
-            "|---|---:|---:|---:|---:|---:|",
-        ]
-    )
-    for summary in summaries:
-        train_seconds = sum(row["seconds"] for row in summary["training"])
-        lines.append(
-            f"| {summary['iteration']} | {summary['counts']['crash_episodes']} | "
-            f"{summary['collection_seconds']:.2f} | {train_seconds:.2f} | "
-            f"{summary['evaluation_seconds']:.2f} | {summary['seconds']:.2f} |"
-        )
-    lines.extend(
-        [
-            "",
-            "## Đối chiếu seed va chạm ở vòng cuối",
-            "",
-            "Mỗi cặp giữ nguyên mật độ, seed huấn luyện và seed môi trường.",
-            "Một seed được tính là hết va chạm khi BC va chạm và vòng cuối không ghi nhận va chạm.",
-            "",
-            "| Mật độ | Seed huấn luyện | Hết va chạm (seed môi trường) | "
-            "Vẫn va chạm (seed môi trường) | Va chạm mới |",
-            "|---|---:|---|---|---:|",
-            *_failure_rows(baseline, summaries[-1]["episodes"]),
-            "",
-        ]
-    )
-    (results_dir / "dagger_v1.md").write_text("\n".join(lines), encoding="utf-8")
+    markdown = _render_markdown(provenance, evaluation, baseline, summaries, rows)
+    (results_dir / "dagger_v1.md").write_text(markdown, encoding="utf-8")

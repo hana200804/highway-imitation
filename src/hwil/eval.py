@@ -347,6 +347,62 @@ def _ego_snapshot(env: AbstractEnv) -> EgoSnapshot:
     )
 
 
+def _emit_step_diagnostics(
+    *,
+    step: int,
+    horizon: int,
+    env: AbstractEnv,
+    driver: LearnedDriver | None,
+    recorded: Step,
+    terminated: bool,
+    truncated: bool,
+    callback: StepCallback | None,
+    observer: StepObserver | None,
+    pre_env: AbstractEnv | None,
+    pre_ego: EgoSnapshot | None,
+) -> None:
+    command = (
+        driver.last_command
+        if driver is not None
+        else ControlCommand(recorded.acceleration, recorded.steering)
+    )
+    assert command is not None
+    if callback is not None:
+        assert pre_env is not None
+        callback(
+            StepTrace(
+                step=step,
+                pre_env=pre_env,
+                post_env=deepcopy(env),
+                waypoints=driver.last_waypoints if driver is not None else None,
+                safety_reason=driver.last_reason if driver is not None else None,
+                command=command,
+                recorded=recorded,
+            )
+        )
+    if observer is not None:
+        assert pre_ego is not None
+        waypoints = (
+            driver.last_waypoints.copy()
+            if driver is not None and driver.last_waypoints is not None
+            else None
+        )
+        crashed = env.vehicle.crashed
+        observer(
+            StepTelemetry(
+                step=step,
+                pre_ego=pre_ego,
+                post_ego=_ego_snapshot(env),
+                waypoints=waypoints,
+                safety_reason=driver.last_reason if driver is not None else None,
+                command=command,
+                recorded=recorded,
+                terminated=bool(terminated or crashed),
+                truncated=bool(truncated or (step == horizon and not terminated and not crashed)),
+            )
+        )
+
+
 def evaluate_episode(
     config: Config,
     seed: int,
@@ -424,48 +480,19 @@ def evaluate_episode(
             )
             steps.append(recorded)
             if trace_step:
-                command = (
-                    driver.last_command
-                    if driver is not None
-                    else ControlCommand(recorded.acceleration, recorded.steering)
+                _emit_step_diagnostics(
+                    step=step,
+                    horizon=horizon,
+                    env=env,
+                    driver=driver,
+                    recorded=recorded,
+                    terminated=terminated,
+                    truncated=truncated,
+                    callback=callback,
+                    observer=observer,
+                    pre_env=pre_env,
+                    pre_ego=pre_ego,
                 )
-                assert command is not None
-                if callback is not None:
-                    assert pre_env is not None
-                    callback(
-                        StepTrace(
-                            step=step,
-                            pre_env=pre_env,
-                            post_env=deepcopy(env),
-                            waypoints=driver.last_waypoints if driver is not None else None,
-                            safety_reason=driver.last_reason if driver is not None else None,
-                            command=command,
-                            recorded=recorded,
-                        )
-                    )
-                if observer is not None:
-                    assert pre_ego is not None
-                    waypoints = (
-                        driver.last_waypoints.copy()
-                        if driver is not None and driver.last_waypoints is not None
-                        else None
-                    )
-                    observer(
-                        StepTelemetry(
-                            step=step,
-                            pre_ego=pre_ego,
-                            post_ego=_ego_snapshot(env),
-                            waypoints=waypoints,
-                            safety_reason=driver.last_reason if driver is not None else None,
-                            command=command,
-                            recorded=recorded,
-                            terminated=bool(terminated or ego.crashed),
-                            truncated=bool(
-                                truncated
-                                or (step == horizon and not terminated and not ego.crashed)
-                            ),
-                        )
-                    )
             if terminated or truncated or ego.crashed:
                 break
             position, lane = ego.position.copy(), ego.lane_index
