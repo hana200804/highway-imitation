@@ -9,7 +9,7 @@ Tài liệu này giúp bạn nắm vững toàn bộ những gì đã xây dựn
 Ở giai đoạn thứ hai, dự án xây dựng đường ống thu thập, kiểm định chất lượng và đóng gói tập dữ liệu chuyên gia có gắn phiên bản (**versioned expert dataset pipeline**):
 
 - **Module thu thập dữ liệu chuyên gia và đóng gói phiên bản:**
-  - [`src/hwil/data.py`](../../src/hwil/data.py): cài đặt trọn vẹn quy trình thu thập mức bước chính sách (`policy_frequency = 5 Hz`, `dt = 0.2 s`), bao gồm:
+  - [`src/hwil/data.py`](../../src/hwil/data.py): cài đặt trọn vẹn quy trình thu thập mức bước chính sách (`policy_frequency = 5 Hz`, `dt = 0,2 s`), bao gồm:
     - Hằng số `EVAL_SEED_START = 100_000` và hàm `collection_seeds(start, count)` khoá cứng ranh giới không gian `seed` giữa dữ liệu thu thập và tập đánh giá closed-loop.
     - Hàm `load_data_config(path)` nạp cấu hình thu thập kế thừa từ cấu hình gốc qua khoá `extends`.
     - Hàm `install_idm_ego(env)` (chuyển từ script khảo sát Phase 1 vào thư viện cốt lõi để dùng chung) thay xe `ego` bằng `IDMVehicle` ngay sau `reset(seed=...)`.
@@ -21,7 +21,7 @@ Tài liệu này giúp bạn nắm vững toàn bộ những gì đã xây dựn
   - [`scripts/inspect_env.py`](../../scripts/inspect_env.py): cập nhật để tái sử dụng `install_idm_ego` trực tiếp từ `hwil.data`, tránh trùng lặp logic gắn chuyên gia.
   - [`configs/data_v1.yaml`](../../configs/data_v1.yaml): cấu hình chính thức của phiên bản `v1` kế thừa `base.yaml` (`duration: 30`, `offroad_terminal: true`, `seed_start: 0`, `episodes: 264`, `neighbors: 8`, `min_frames: 15`, `workers: 4`).
 - **Kiểm thử tự động (`pytest`):**
-  - [`tests/test_data.py`](../../tests/test_data.py): bổ sung **5 bài kiểm thử mới** (nâng tổng số kiểm thử toàn repo lên **12 bài**), kiểm chứng lược đồ kiểu dữ liệu/kích thước/sắp xếp khoảng cách/mặt nạ đệm (`test_episode_schema`), tính tất định tuyệt đối theo `seed` (`test_episode_is_deterministic`), kết thúc đúng bước `150` ở `t = 30.0 s` (`test_episode_ends_at_exact_policy_horizon`), chặn tràn `seed` sang vùng đánh giá (`test_collection_seeds_reject_eval_overlap`) và luồng loại bỏ + ghi log tập gặp tai nạn (`test_dataset_keeps_valid_episode_and_logs_crash`).
+  - [`tests/test_data.py`](../../tests/test_data.py): bổ sung **5 bài kiểm thử mới** (nâng tổng số kiểm thử toàn repo lên **12 bài**), kiểm chứng lược đồ kiểu dữ liệu/kích thước/sắp xếp khoảng cách/mặt nạ đệm (`test_episode_schema`), tính tất định tuyệt đối theo `seed` (`test_episode_is_deterministic`), kết thúc đúng bước `150` ở `t = 30,0 s` (`test_episode_ends_at_exact_policy_horizon`), chặn tràn `seed` sang vùng đánh giá (`test_collection_seeds_reject_eval_overlap`) và luồng loại bỏ + ghi log tập gặp tai nạn (`test_dataset_keeps_valid_episode_and_logs_crash`).
 - **Đặc tả định dạng, bảng thống kê thực nghiệm và nhật ký thí nghiệm:**
   - [`docs/data-format.md`](../data-format.md): tài liệu quy ước chi tiết 11 mảng trong mỗi tệp `.npz`, đơn vị vật lý, quy tắc đệm và thứ tự lý do loại bỏ.
   - [`results/data_v1_stats.md`](../../results/data_v1_stats.md): bảng thống kê đo thực tế trên **264 episode** (`39.600` khung hình) của tập `v1`.
@@ -44,26 +44,26 @@ Trong dự án này, chuyên gia là xe `IDMVehicle` (kết hợp điều khiể
   3. `too_short`: tổng số khung nhỏ hơn `min_frames = 15` (không đủ ghép một cửa sổ gồm $K=5$ khung lịch sử + $N=10$ bước tương lai).
   4. `nonfinite`: xuất hiện `NaN` hoặc `±Inf` trong thời gian, trạng thái `ego`, lệnh điều khiển hoặc các xe lân cận.
 
-### 2.2. Đồng bộ thời gian: `t`, `step`, `dt = 0.2 s` và số cửa sổ trượt
+### 2.2. Đồng bộ thời gian: `t`, `step`, `dt = 0,2 s` và số cửa sổ trượt
 
 Trong mỗi tệp `.npz`, trục thời gian được ghi bởi hai mảng song song có độ dài $T = 150$ (với thời lượng `duration = 30` giây):
 
 ```mermaid
 flowchart LR
-    R["reset(seed)\nt = 0.0 s (chưa ghi hàng)"] -->|"3 bước vật lý (15 Hz)"| F1["step = 1\nt = 0.2 s (hàng 0)"]
-    F1 -->|"3 bước vật lý (15 Hz)"| F2["step = 2\nt = 0.4 s (hàng 1)"]
-    F2 -.->|"dt = 0.2 s"| F150["step = 150\nt = 30.0 s (hàng 149)"]
+    R["reset(seed)\nt = 0,0 s (chưa ghi hàng)"] -->|"3 bước vật lý (15 Hz)"| F1["step = 1\nt = 0,2 s (hàng 0)"]
+    F1 -->|"3 bước vật lý (15 Hz)"| F2["step = 2\nt = 0,4 s (hàng 1)"]
+    F2 -.->|"dt = 0,2 s"| F150["step = 150\nt = 30,0 s (hàng 149)"]
 ```
 
 - **`step` (`int32`, giá trị `1..150`):** chỉ số bước ra quyết định của chính sách (*policy step*), đánh số từ `1` ngay sau lần gọi `rollout.step(idle)` đầu tiên.
-- **`t` (`float64`, đơn vị giây):** thời gian vật lý thực sự trôi qua kể từ lúc `reset`, tính trực tiếp bằng phép chia số nguyên bước vật lý `env.steps / sim_hz` ([`src/hwil/data.py`](../../src/hwil/data.py#L91)). Do mỗi bước chính sách ở `5 Hz` chạy ngầm `15 / 5 = 3` bước vật lý ở `15 Hz`, `env.steps` tăng lần lượt `3, 6, 9, ..., 450`, tạo ra dãy `t = [0.2, 0.4, 0.6, ..., 30.0]` cách đều nhau đúng **`dt = 0.2 s`**.
+- **`t` (`float64`, đơn vị giây):** thời gian vật lý thực sự trôi qua kể từ lúc `reset`, tính trực tiếp bằng phép chia số nguyên bước vật lý `env.steps / sim_hz` ([`src/hwil/data.py`](../../src/hwil/data.py#L91)). Do mỗi bước chính sách ở `5 Hz` chạy ngầm `15 / 5 = 3` bước vật lý ở `15 Hz`, `env.steps` tăng lần lượt `3, 6, 9, ..., 450`, tạo ra dãy `t = [0.2, 0.4, 0.6, ..., 30.0]` cách đều nhau đúng **`dt = 0,2 s`**.
 - **Từ số khung sang số mẫu huấn luyện (cửa sổ trượt):** Ở Phase 3, mỗi mẫu học cần $K = 5$ khung quá khứ/hiện tại (chỉ số $i - 4 \dots i$) để dự đoán $N = 10$ vị trí tương lai (chỉ số $i + 1 \dots i + 10$). Tổng bề rộng một cửa sổ là $K + N = 15$ khung liên tiếp (`min_frames: 15`). Trên một episode dài $T = 150$ khung, số cửa sổ hợp lệ là:
   $$W = T - (K + N) + 1 = 150 - 15 + 1 = 136\text{ cửa sổ/episode}$$
   Nhân với `264` episode giữ lại, toàn tập `v1` cung cấp đúng **$264 \times 136 = 35.904$ cửa sổ** trước khi chia tập `train/val/test`.
 
 ### 2.3. Trạng thái `ego` vs lệnh cơ cấu chấp hành `expert_action` — vì sao lưu cả hai?
 
-Tại cuối mỗi nhịp `0.2 s`, `collect_episode` lưu tách biệt cả trạng thái động học lẫn lệnh điều khiển cấp thấp của chuyên gia:
+Tại cuối mỗi nhịp `0,2 s`, `collect_episode` lưu tách biệt cả trạng thái động học lẫn lệnh điều khiển cấp thấp của chuyên gia:
 
 1. **`ego` (`float32`, shape `(T, 6)`):** gồm `[x, y, heading, speed, vx, vy]`:
    - `x, y` (m): tọa độ tâm xe trên mặt đường.
@@ -74,7 +74,7 @@ Tại cuối mỗi nhịp `0.2 s`, `collect_episode` lưu tách biệt cả tr�
 2. **`expert_action` (`float32`, shape `(T, 2)`):** gồm `[acceleration, steering]` tính bằng $\text{m/s}^2$ và $\text{rad}$, đọc từ `expert.action` ([`src/hwil/data.py`](../../src/hwil/data.py#L95)). Trong `Vehicle.step()` của `highway-env`, trước khi tích phân mô hình xe đạp (*kinematic bicycle model*), xe gọi `self.clip_actions()` để kẹp lệnh vào giới hạn vật lý, nên giá trị lưu lại chính là **lệnh cơ cấu chấp hành thực tế đã tác động ở bước vật lý thứ 3** của nhịp đó.
 
 **Câu hỏi cốt lõi: Ở Phase 4 mô hình dự đoán `waypoint` (lấy nhãn từ vị trí `x, y` tương lai của `ego`), tại sao vẫn tốn công lưu `expert_action`?**
-- **Hiệu chỉnh bộ điều khiển & tầng an toàn (Phase 5):** Biết miền giá trị thực tế của chuyên gia trên `v1` — gia tốc trong đoạn **`[-6,000, 2,486] m/s²`** (phanh khẩn cấp tối đa `-6 m/s²`, tăng tốc êm `~2.49 m/s²`) và góc lái trong đoạn **`[-0,586, 0,762] rad`** — giúp ta đặt ngưỡng kẹp (*clipping limits*) và điều kiện kiểm tra khả thi vật lý cho `pure-pursuit`/`PID` cùng `safety layer` dựa trên số đo thật thay vì đoán mò.
+- **Hiệu chỉnh bộ điều khiển & tầng an toàn (Phase 5):** Biết miền giá trị thực tế của chuyên gia trên `v1` — gia tốc trong đoạn **`[-6,000, 2,486] m/s²`** (phanh khẩn cấp tối đa `-6 m/s²`, tăng tốc êm `~2,49 m/s²`) và góc lái trong đoạn **`[-0,586, 0,762] rad`** — giúp ta đặt ngưỡng kẹp (*clipping limits*) và điều kiện kiểm tra khả thi vật lý cho `pure-pursuit`/`PID` cùng `safety layer` dựa trên số đo thật thay vì đoán mò.
 - **Gán nhãn hành vi ngôn ngữ & chẩn đoán lỗi (Phase 7 & 8):** Mảng `acceleration` kết hợp `ego_lane_index` giúp phân biệt rõ khi nào chuyên gia chủ động phanh/tăng tốc (`SLOW_DOWN` / `SPEED_UP`) so với trôi đều (`KEEP_LANE`), cũng như đối chiếu trực tiếp đầu ra của bộ điều khiển với lệnh gốc của `IDM`/`MOBIL`.
 - **Không phải thu thập lại khi thử nghiệm mở rộng:** Nếu muốn so sánh mô hình dự đoán `waypoint` với một baseline dự đoán trực tiếp `(accel, steering)` (*direct action cloning*), dữ liệu đã có sẵn 100%.
 
@@ -154,7 +154,7 @@ Khi chọn các xe xung quanh đưa vào `neighbors`, có hai cách biểu diễ
 ### 3.3. Vì sao chọn `M = 8` xe lân cận?
 
 - Trong [`configs/base.yaml`](../../configs/base.yaml) ở Phase 1, cấu hình quan sát mặc định của `highway-env` chỉ đặt `vehicles_count: 5` (tức `ego` + **4** xe lân cận). Trên đường cao tốc **4 làn**, 4 xe lân cận là quá chật: chỉ cần mỗi làn có 1 xe ngang hông hoặc phía trước là hết sạch chỗ, làm mù hoàn toàn xe đang lao nhanh từ phía sau ở làn kế bên (yếu tố sống còn để học quy tắc an toàn MOBIL khi chuyển làn!).
-- Ngược lại, nếu lưu toàn bộ `49` xe còn lại (`vehicles_count: 50` trên đường), phần lớn các xe ở cách xa `200–400 m` không hề ảnh hưởng tới quỹ đạo `2.0 s` tới của `ego`, chỉ làm phình kích thước đầu vào gấp 6 lần và gây nhiễu cho mô hình nhỏ chạy trên CPU.
+- Ngược lại, nếu lưu toàn bộ `49` xe còn lại (`vehicles_count: 50` trên đường), phần lớn các xe ở cách xa `200–400 m` không hề ảnh hưởng tới quỹ đạo `2,0 s` tới của `ego`, chỉ làm phình kích thước đầu vào gấp 6 lần và gây nhiễu cho mô hình nhỏ chạy trên CPU.
 - Chọn **`M = 8`** đủ bao phủ trọn vẹn vòng vây 2 chiều quanh `ego` trên cả 4 làn (trước + sau ở làn hiện tại và các làn kề), giữ dung lượng gọn nhẹ. Kiểm tra thực tế trên toàn bộ `39.600` khung của `v1`, cả 8 ô đều có xe thật (`neighbor_mask` đạt `8/8` ở mọi khung do đường có 50 xe), trong khi cơ chế đệm + mặt nạ vẫn sẵn sàng cho các kịch bản thưa xe.
 
 ### 3.4. Lưu toạ độ `world frame` trên đĩa thay vì biến đổi sẵn sang `ego frame`
@@ -162,10 +162,10 @@ Khi chọn các xe xung quanh đưa vào `neighbors`, có hai cách biểu diễ
 Tại sao không chuyển hết sang hệ quy chiếu gắn với xe `ego` ngay trong `collect_episode` trước khi lưu `.npz`?
 
 Bởi vì mỗi mẫu huấn luyện dùng **cửa sổ trượt $K = 5$ quá khứ và $N = 10$ tương lai quy chiếu về gốc tọa độ của `ego` tại thời điểm neo hiện tại $t_0$**!
-- Cùng một trạng thái vật lý tại $t = 2.0\text{ s}$:
-  - Khi làm điểm hiện tại của cửa sổ neo ở $t_0 = 2.0\text{ s}$, gốc tọa độ là vị trí/góc hướng của `ego` lúc $2.0\text{ s}$.
-  - Khi làm khung lịch sử thứ 3 của cửa sổ neo ở $t_0 = 2.4\text{ s}$, nó phải được xoay và tịnh tiến theo vị trí/góc hướng của `ego` lúc **$2.4\text{ s}$**!
-  - Khi làm `waypoint` nhãn tương lai của cửa sổ neo ở $t_0 = 1.0\text{ s}$, nó lại phải chiếu vào hệ trục của `ego` lúc **$1.0\text{ s}$**!
+- Cùng một trạng thái vật lý tại $t = 2,0\text{ s}$:
+  - Khi làm điểm hiện tại của cửa sổ neo ở $t_0 = 2,0\text{ s}$, gốc tọa độ là vị trí/góc hướng của `ego` lúc $2,0\text{ s}$.
+  - Khi làm khung lịch sử thứ 3 của cửa sổ neo ở $t_0 = 2,4\text{ s}$, nó phải được xoay và tịnh tiến theo vị trí/góc hướng của `ego` lúc **$2,4\text{ s}$**!
+  - Khi làm `waypoint` nhãn tương lai của cửa sổ neo ở $t_0 = 1,0\text{ s}$, nó lại phải chiếu vào hệ trục của `ego` lúc **$1,0\text{ s}$**!
 - Nếu biến đổi cứng từng khung theo chính `ego` của khung đó ngay lúc thu thập, bạn sẽ làm mất quỹ đạo chuyển động tương đối giữa các bước thời gian. Lưu **`world frame` một lần duy nhất** trên đĩa là biểu diễn gốc không mất thông tin (*lossless canonical representation*): từ đó Phase 3 có thể chiếu bất kỳ cửa sổ $(K, N)$ nào về đúng khung neo $t_0$, dễ dàng đổi $K$ hoặc $N$ trong cấu hình mà không bao giờ phải chạy lại mô phỏng 10 phút.
 
 ### 3.5. Đa tiến trình `ProcessPoolExecutor` (`workers = 4`) và tính tất định theo `seed`
@@ -184,7 +184,7 @@ Khi đi phỏng vấn, trình bày rõ ba vấn đề thực tế dưới đây 
 
 ### 4.1. Thay thế bản chạy thử (pilot) `8 s` (`EXP-01`) bằng bản `30 s` (`EXP-02`)
 
-- **Dấu vết lịch sử:** `EXP-01` trong [`docs/EXPERIMENTS.md`](../EXPERIMENTS.md#L38-L48), commit thu thập đầu `574e9ea` / `7324ffd`, sau đó nâng cấp ở `4e9298a` và cập nhật thống kê ở `2550510`.
+- **Dấu vết lịch sử:** `EXP-01` trong [`docs/EXPERIMENTS.md`](../EXPERIMENTS.md#exp-01--thử-nghiệm-thu-thập-8-giây-đã-thay-thế), commit thu thập đầu `574e9ea` / `7324ffd`, sau đó nâng cấp ở `4e9298a` và cập nhật thống kê ở `2550510`.
 - **Chuyện gì đã xảy ra?**
   Ở lần thu thập đầu tiên (`EXP-01`), `configs/data_v1.yaml` đặt `duration: 8` giây và `episodes: 240`. Quá trình thu chạy rất nhanh (`169,0 s` trên 4 workers, giữ `240/240` tập, `9.600` khung, `189` lần đổi làn), nhưng khi phân tích kỹ để chuẩn bị cho Phase 3–5 thì lộ ra **hai nhược điểm nghiêm trọng**:
   1. **Hao hụt biên cửa sổ quá lớn, tổng mẫu ít:** Với `duration = 8 s` (`40` khung/episode) và cửa sổ $K + N = 15$ khung, mỗi tập mất trắng `14` khung biên (chiếm **35%** độ dài tập!), chỉ còn tạo được $40 - 15 + 1 = 26$ cửa sổ $\rightarrow$ toàn bộ 240 tập chỉ được **`6.240` mẫu** (trước cả khi trích 30% cho `val` và `test`), khá mỏng để huấn luyện Transformer đa khung hình.
@@ -203,7 +203,7 @@ Khi đi phỏng vấn, trình bày rõ ba vấn đề thực tế dưới đây 
   rồi kiểm tra kết thúc tập tại `HighwayEnv._is_truncated()` bằng biểu thức `self.time >= self.config["duration"]`.
   Trong chuẩn nhị phân IEEE 754, số `0.2` không biểu diễn hữu hạn được mà xấp xỉ `0.2000000000000000111...`:
   - Khi cộng dồn **40 lần** (ở bản pilot `duration = 8`), sai số làm tròn dương khiến `self.time` bằng `8.000000000000004 >= 8` (`True`) $\rightarrow$ tập kết thúc đúng ở bước `40`, **che giấu hoàn toàn lỗi này**!
-  - Nhưng khi nâng lên `duration = 30` (cộng dồn **150 lần**), sai số làm tròn đổi chiều khiến `self.time` chỉ đạt **`29.999999999999925`**, nhỏ hơn `30` một lượng $7.5 \times 10^{-14}$! Do đó ở bước `150`, `_is_truncated()` trả về `False`, làm vòng lặp thu thập chạy lố thêm **bước thứ 151** (`t = 30.2 s`).
+  - Nhưng khi nâng lên `duration = 30` (cộng dồn **150 lần**), sai số làm tròn đổi chiều khiến `self.time` chỉ đạt **`29.999999999999925`**, nhỏ hơn `30` một lượng $7,5 \times 10^{-14}$! Do đó ở bước `150`, `_is_truncated()` trả về `False`, làm vòng lặp thu thập chạy lố thêm **bước thứ 151** (`t = 30,2 s`).
 - **Cách sửa triệt để ở hai chỗ:**
   1. Bọc môi trường bằng bộ đếm bước nguyên chuẩn của Gymnasium:
      ```python
@@ -230,7 +230,7 @@ Nhìn vào [`results/data_v1_stats.md`](../../results/data_v1_stats.md), trên c
 ### Câu 1: Hãy tóm tắt quy mô, đặc trưng thống kê và chi phí thu thập thực tế của tập dữ liệu `v1`. Làm sao bạn tính ra số mẫu huấn luyện từ số khung hình?
 
 **Câu trả lời mẫu:**
-> "Tập dữ liệu chuyên gia `v1` được thu từ `264` tập mô phỏng tất định (`seed` từ `0` đến `263`) trên môi trường `highway-v0` 4 làn, 50 phương tiện (`vehicles_density = 1.0`), thời lượng `30 s` mỗi tập ở tần số chính sách `5 Hz` (`dt = 0.2 s`, vật lý chạy ngầm ở `15 Hz`). Toàn bộ **264/264 episode** đều vượt qua bộ lọc an toàn (không có va chạm hay trượt khỏi đường), mỗi tập dài đúng **`150` khung**, tổng cộng **`39.600` khung hình**.
+> "Tập dữ liệu chuyên gia `v1` được thu từ `264` tập mô phỏng tất định (`seed` từ `0` đến `263`) trên môi trường `highway-v0` 4 làn, 50 phương tiện (`vehicles_density = 1,0`), thời lượng `30 s` mỗi tập ở tần số chính sách `5 Hz` (`dt = 0,2 s`, vật lý chạy ngầm ở `15 Hz`). Toàn bộ **264/264 episode** đều vượt qua bộ lọc an toàn (không có va chạm hay trượt khỏi đường), mỗi tập dài đúng **`150` khung**, tổng cộng **`39.600` khung hình**.
 >
 > Trên CPU Intel Core i5-11400H dùng `ProcessPoolExecutor` với **4 tiến trình**, toàn bộ quá trình mô phỏng và nén 264 tệp `.npz` mất **`594,3 s`** (~9,9 phút) và chỉ tốn **`4,80 MiB`** dung lượng đĩa (~`19,1 KiB`/tập). Về hành vi lái, chuyên gia `IDM`/`MOBIL` duy trì tốc độ trung bình **`21,96 m/s`** (chính xác `21,961 ± 1,280 m/s`), thực hiện **`261` lần đổi làn** phân bố trên `149/264` episode, với dải gia tốc thực tế từ **`-6,000` đến `2,486 m/s²`** và góc lái từ **`-0,586` đến `0,762 rad`**.
 >
@@ -241,25 +241,25 @@ Nhìn vào [`results/data_v1_stats.md`](../../results/data_v1_stats.md), trên c
 **Câu trả lời mẫu:**
 > "Ở `EXP-01`, em chạy thử `240` episode dài `8 s` (`40` khung/tập) trong `169,0 s`. Dù rất nhanh, bản `8 s` có hai vấn đề lớn: thứ nhất, mỗi tập phải bỏ `14` khung biên cho cửa sổ $K=5, N=10$ (lãng phí tới `35%` dữ liệu), nên cả `9.600` khung chỉ ghép được `240 × 26 = 6.240` cửa sổ — quá ít để huấn luyện Transformer; thứ hai, `8 s` đầu sau khi `reset()` các xe mới rời vị trí khởi tạo giãn cách đều (`ego_spacing = 2.0`), chưa phản ánh mật độ dồn ứ ở trạng thái ổn định khi đánh giá closed-loop dài `30 s`. Chuyển sang `264` tập `30 s` (`EXP-02`), tỷ lệ hao hụt biên giảm xuống dưới `10%` và số cửa sổ tăng gấp **5,75 lần** lên `35.904` mẫu trong `594,3 s`.
 >
-> Đáng chú ý là ngay khi đổi từ `8 s` lên `30 s`, em phát hiện một lỗi dấu phẩy động nằm sẵn trong `HighwayEnv`: hàm `AbstractEnv.step()` cộng dồn `self.time += 1 / 5` bằng `float64` rồi so sánh `self.time >= duration`. Ở `40` bước (`8 s`), tổng cộng dồn là `8.000000000000004 >= 8` nên dừng đúng bước 40. Nhưng ở `150` bước (`30 s`), tổng cộng dồn lại thành `29.999999999999925 < 30`, khiến simulator không cắt tập ở bước `150` mà chạy thừa sang bước `151` (`30.2 s`). Ở commit `4e5354c`, em khắc phục triệt để bằng cách bọc `gym.wrappers.TimeLimit` giới hạn đúng `ceil(duration * policy_hz) = 150` bước nguyên, tính mốc thời gian `t` từ số bước vật lý nguyên `env.steps / sim_hz`, và khóa lại bằng test hồi quy `test_episode_ends_at_exact_policy_horizon`."
+> Đáng chú ý là ngay khi đổi từ `8 s` lên `30 s`, em phát hiện một lỗi dấu phẩy động nằm sẵn trong `HighwayEnv`: hàm `AbstractEnv.step()` cộng dồn `self.time += 1 / 5` bằng `float64` rồi so sánh `self.time >= duration`. Ở `40` bước (`8 s`), tổng cộng dồn là `8.000000000000004 >= 8` nên dừng đúng bước 40. Nhưng ở `150` bước (`30 s`), tổng cộng dồn lại thành `29.999999999999925 < 30`, khiến simulator không cắt tập ở bước `150` mà chạy thừa sang bước `151` (`30,2 s`). Ở commit `4e5354c`, em khắc phục triệt để bằng cách bọc `gym.wrappers.TimeLimit` giới hạn đúng `ceil(duration * policy_hz) = 150` bước nguyên, tính mốc thời gian `t` từ số bước vật lý nguyên `env.steps / sim_hz`, và khóa lại bằng test hồi quy `test_episode_ends_at_exact_policy_horizon`."
 
 ### Câu 3: Mô hình của bạn dự đoán quỹ đạo `waypoint` trong `ego frame`, vậy tại sao ở Phase 2 bạn lại lưu tọa độ ở `world frame` và lưu thêm cả `expert_action (acceleration, steering)`?
 
 **Câu trả lời mẫu:**
-> "Quyết định lưu `world frame` trên đĩa xuất phát từ bản chất của cửa sổ trượt thời gian: một khung hình tại thời điểm $t$ sẽ đóng vai trò khác nhau trong `15` cửa sổ liên tiếp — lúc là khung hiện tại, lúc là khung quá khứ cách `0.8 s`, lúc lại là `waypoint` tương lai cách `2.0 s` của một cửa sổ neo ở thời điểm trước đó. Mỗi cửa sổ phải được xoay và tịnh tiến về hệ trục của `ego` tại **đúng thời điểm neo của cửa sổ đó**. Nếu biến đổi cứng từng khung theo `ego` của riêng nó ngay lúc thu thập, ta sẽ làm mất quan hệ chuyển dịch giữa các bước. Lưu `world frame` một lần giữ nguyên thông tin gốc không suy hao, cho phép Phase 3 biến đổi sang `ego frame` cho mọi cấu hình $(K, N)$ mà không cần chạy lại simulator.
+> "Quyết định lưu `world frame` trên đĩa xuất phát từ bản chất của cửa sổ trượt thời gian: một khung hình tại thời điểm $t$ sẽ đóng vai trò khác nhau trong `15` cửa sổ liên tiếp — lúc là khung hiện tại, lúc là khung quá khứ cách `0,8 s`, lúc lại là `waypoint` tương lai cách `2,0 s` của một cửa sổ neo ở thời điểm trước đó. Mỗi cửa sổ phải được xoay và tịnh tiến về hệ trục của `ego` tại **đúng thời điểm neo của cửa sổ đó**. Nếu biến đổi cứng từng khung theo `ego` của riêng nó ngay lúc thu thập, ta sẽ làm mất quan hệ chuyển dịch giữa các bước. Lưu `world frame` một lần giữ nguyên thông tin gốc không suy hao, cho phép Phase 3 biến đổi sang `ego frame` cho mọi cấu hình $(K, N)$ mà không cần chạy lại simulator.
 >
-> Còn việc lưu kèm `expert_action` — gia tốc và góc lái đã qua `clip_actions()` ở bước vật lý cuối mỗi nhịp `0.2 s` — phục vụ trực tiếp cho thiết kế hệ thống phía sau: từ số đo thật trên `v1` (`acceleration` trong `[-6,000, 2,486] m/s²`, `steering` trong `[-0,586, 0,762] rad`), ở Phase 5 em có căn cứ vật lý chính xác để đặt giới hạn bão hòa cho bộ điều khiển `pure-pursuit`/`PID` và ngưỡng từ chối của `safety layer`, đồng thời dùng gia tốc chuyên gia để đối chiếu hành vi tăng/giảm tốc ở Phase 7 mà không tốn thêm chi phí mô phỏng."
+> Còn việc lưu kèm `expert_action` — gia tốc và góc lái đã qua `clip_actions()` ở bước vật lý cuối mỗi nhịp `0,2 s` — phục vụ trực tiếp cho thiết kế hệ thống phía sau: từ số đo thật trên `v1` (`acceleration` trong `[-6,000, 2,486] m/s²`, `steering` trong `[-0,586, 0,762] rad`), ở Phase 5 em có căn cứ vật lý chính xác để đặt giới hạn bão hòa cho bộ điều khiển `pure-pursuit`/`PID` và ngưỡng từ chối của `safety layer`, đồng thời dùng gia tốc chuyên gia để đối chiếu hành vi tăng/giảm tốc ở Phase 7 mà không tốn thêm chi phí mô phỏng."
 
 ### Câu 4: Bạn xử lý sự thay đổi số lượng phương tiện xung quanh và bài toán chống rò rỉ dữ liệu (*data leakage*) ở tầng thu thập dữ liệu như thế nào?
 
 **Câu trả lời mẫu:**
-> "Đối với các phương tiện xung quanh, tại mỗi bước `0.2 s` em lọc toàn bộ xe khác `ego`, sắp xếp theo khoảng cách Euclid tăng dần tới tâm `ego` và lấy tối đa `M = 8` xe gần nhất đưa vào mảng `neighbors` kích thước cố định `(T, 8, 5)`. Chọn `8` xe thay vì mặc định `4` xe giúp bao quát đủ cả phía trước lẫn phía sau trên đường cao tốc 4 làn, và sắp xếp theo khoảng cách tránh được điểm mù của cách chia cứng theo ô làn khi có 2 xe bám sát nhau trên cùng một làn. Nếu trên đường có ít hơn `8` xe lân cận, các hàng cuối được đệm `0.0` đi kèm mặt nạ boolean `neighbor_mask` shape `(T, 8)` để bước chuẩn hóa và cơ chế *attention* của Transformer bỏ qua hoàn toàn các ô đệm, không nhầm hàng toàn số `0` thành một chiếc xe đứng yên tại gốc tọa độ.
+> "Đối với các phương tiện xung quanh, tại mỗi bước `0,2 s` em lọc toàn bộ xe khác `ego`, sắp xếp theo khoảng cách Euclid tăng dần tới tâm `ego` và lấy tối đa `M = 8` xe gần nhất đưa vào mảng `neighbors` kích thước cố định `(T, 8, 5)`. Chọn `8` xe thay vì mặc định `4` xe giúp bao quát đủ cả phía trước lẫn phía sau trên đường cao tốc 4 làn, và sắp xếp theo khoảng cách tránh được điểm mù của cách chia cứng theo ô làn khi có 2 xe bám sát nhau trên cùng một làn. Nếu trên đường có ít hơn `8` xe lân cận, các hàng cuối được đệm `0.0` đi kèm mặt nạ boolean `neighbor_mask` shape `(T, 8)` để bước chuẩn hóa và cơ chế *attention* của Transformer bỏ qua hoàn toàn các ô đệm, không nhầm hàng toàn số `0` thành một chiếc xe đứng yên tại gốc tọa độ.
 >
-> Về chống rò rỉ dữ liệu, bên cạnh việc lưu tách rời từng tệp `episode_<seed>.npz` để Phase 3 chia `train/val/test` 70/15/15 theo đơn vị `episode` (tuyệt đối không chia ngẫu nhiên theo frame vì 2 frame cách nhau `0.2 s` gần như giống hệt nhau), em còn chặn **rò rỉ ở mức môi trường** bằng hằng số `EVAL_SEED_START = 100_000`. Hàm `collection_seeds()` cưỡng chế mọi tập thu thập dữ liệu và DAgger chỉ được nằm trong nửa dưới `[0, 100000)` (`v1` dùng `0..263`), dành riêng toàn bộ dải `seed >= 100000` cho đánh giá closed-loop, đảm bảo mô hình không bao giờ được chấm điểm trên kịch bản bố trí giao thông mà nó từng thấy lúc học."
+> Về chống rò rỉ dữ liệu, bên cạnh việc lưu tách rời từng tệp `episode_<seed>.npz` để Phase 3 chia `train/val/test` 70/15/15 theo đơn vị `episode` (tuyệt đối không chia ngẫu nhiên theo frame vì 2 frame cách nhau `0,2 s` gần như giống hệt nhau), em còn chặn **rò rỉ ở mức môi trường** bằng hằng số `EVAL_SEED_START = 100_000`. Hàm `collection_seeds()` cưỡng chế mọi tập thu thập dữ liệu và DAgger chỉ được nằm trong nửa dưới `[0, 100000)` (`v1` dùng `0..263`), dành riêng toàn bộ dải `seed >= 100000` cho đánh giá closed-loop, đảm bảo mô hình không bao giờ được chấm điểm trên kịch bản bố trí giao thông mà nó từng thấy lúc học."
 
 ### Câu 5: Trong tập dữ liệu `v1`, chuyên gia đạt `0` va chạm trên cả `264` episode. Đó có phải là kết quả hoàn hảo không, hay tiềm ẩn rủi ro gì cho mô hình Behavior Cloning?
 
 **Câu trả lời mẫu:**
 > "Về mặt vệ sinh dữ liệu thì `0` va chạm là tin tốt vì ta không bị lọt nhãn điều khiển lỗi vào `39.600` khung hình, nhưng dưới góc nhìn kỹ thuật ML và kiểm thử phần mềm, em coi đây là **hai giới hạn cần nhìn nhận thẳng thắn**:
-> 1. **Về kiểm thử đường ống dữ liệu:** Vì chuyên gia `IDM`/`MOBIL` ở mật độ chuẩn `vehicles_density = 1.0` không hề gặp tai nạn hay lao ra khỏi đường trên các `seed 0..263`, nhánh code loại bỏ tập lỗi (`_drop_reason` cho `crashed`, `off_road`, `too_short`, `nonfinite`) và cơ chế ghi vết `file: null` vào `metadata.json` chưa được kích hoạt bởi một ca va chạm tự nhiên nào trên dữ liệu thật mà mới chỉ được kiểm chứng thông qua unit test tiêm lỗi giả lập bằng `monkeypatch` (`test_dataset_keeps_valid_episode_and_logs_crash`).
-> 2. **Về học máy (Covariate Shift trong Behavior Cloning):** Việc chuyên gia lái quá an toàn đồng nghĩa toàn bộ `35.904` cửa sổ huấn luyện chỉ phân bố hẹp quanh tâm làn và khoảng cách bám đuôi chuẩn. Mạng nơ-ron hoàn toàn không được thấy dữ liệu mẫu trả lời câu hỏi: *'Nếu xe lỡ trôi lệch sát vạch làn hoặc bị xe khác ép sát ở mật độ giao thông cao thì phải đánh lái/phanh khôi phục ra sao?'*. Khi đưa vào vòng lặp đóng (*closed-loop*) ở Phase 5, sai số dự đoán nhỏ tích lũy qua từng bước `0.2 s` sẽ đẩy xe ra ngoài phân phối trạng thái của `v1`, và đó chính là lý do dự án cần tầng `safety fallback` ở Phase 5 cùng vòng lặp thu thập tương tác **DAgger** ở Phase 6."
+> 1. **Về kiểm thử đường ống dữ liệu:** Vì chuyên gia `IDM`/`MOBIL` ở mật độ chuẩn `vehicles_density = 1,0` không hề gặp tai nạn hay lao ra khỏi đường trên các `seed 0..263`, nhánh code loại bỏ tập lỗi (`_drop_reason` cho `crashed`, `off_road`, `too_short`, `nonfinite`) và cơ chế ghi vết `file: null` vào `metadata.json` chưa được kích hoạt bởi một ca va chạm tự nhiên nào trên dữ liệu thật mà mới chỉ được kiểm chứng thông qua unit test tiêm lỗi giả lập bằng `monkeypatch` (`test_dataset_keeps_valid_episode_and_logs_crash`).
+> 2. **Về học máy (Covariate Shift trong Behavior Cloning):** Việc chuyên gia lái quá an toàn đồng nghĩa toàn bộ `35.904` cửa sổ huấn luyện chỉ phân bố hẹp quanh tâm làn và khoảng cách bám đuôi chuẩn. Mạng nơ-ron hoàn toàn không được thấy dữ liệu mẫu trả lời câu hỏi: *'Nếu xe lỡ trôi lệch sát vạch làn hoặc bị xe khác ép sát ở mật độ giao thông cao thì phải đánh lái/phanh khôi phục ra sao?'*. Khi đưa vào vòng lặp đóng (*closed-loop*) ở Phase 5, sai số dự đoán nhỏ tích lũy qua từng bước `0,2 s` sẽ đẩy xe ra ngoài phân phối trạng thái của `v1`, và đó chính là lý do dự án cần tầng `safety fallback` ở Phase 5 cùng vòng lặp thu thập tương tác **DAgger** ở Phase 6."

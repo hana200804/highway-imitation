@@ -20,29 +20,29 @@ Phase 3 được tách thành các mô-đun độc lập, có kiểm thử khứ
 - **Cấu hình, CLI sinh dữ liệu chia tập, hình minh họa và tài liệu tiếng Việt:**
   - [`configs/dataset_v1.yaml`](../../configs/dataset_v1.yaml) và [`scripts/build_splits.py`](../../scripts/build_splits.py): cấu hình và CLI chạy thực tế trên `datasets/v1` trong **0,60 giây**, xuất `split.json` và `normalizer.json` vào `$HWIL_DATA_ROOT/datasets/v1/splits/`.
   - [`scripts/plot_sample.py`](../../scripts/plot_sample.py) và [`results/figures/sample_window.png`](../../results/figures/sample_window.png): vẽ trực quan một mẫu chuyển làn thực tế trong `ego frame`.
-  - [`docs/coordinate-frames.md`](../coordinate-frames.md), mục **Mẫu huấn luyện** trong [`docs/data-format.md`](../data-format.md#L46-L71) và mục **EXP-03** trong [`docs/EXPERIMENTS.md`](../EXPERIMENTS.md#L62-L73).
+  - [`docs/coordinate-frames.md`](../coordinate-frames.md), mục **Mẫu huấn luyện** trong [`docs/data-format.md`](../data-format.md#mẫu-huấn-luyện) và mục **EXP-03** trong [`docs/EXPERIMENTS.md`](../EXPERIMENTS.md#exp-03--chia-tập-theo-episode-và-chuẩn-hóa-trên-tập-huấn-luyện).
 
 ---
 
 ## 2. Các khái niệm cốt lõi (giải thích từ gốc để tự tin trả lời phỏng vấn)
 
-### 2.1. Cửa sổ trượt $K = 5$, $N = 10$ với $\Delta t = 0.2\text{ s}$: nhìn lại $0.8\text{ s}$, dự đoán $2.0\text{ s}$
+### 2.1. Cửa sổ trượt $K = 5$, $N = 10$ với $\Delta t = 0,2\text{ s}$: nhìn lại $0,8\text{ s}$, dự đoán $2,0\text{ s}$
 
-Mỗi tập chạy (`episode`) trong `v1` là một cuốn băng dài $T = 150$ khung hình liên tiếp cách nhau $\Delta t = 0.2\text{ s}$ (tổng thời lượng $30.0\text{ s}$). Mô hình học bắt chước không nhìn toàn bộ 30 giây cùng lúc, mà tại mỗi bước thời gian hiện tại $t$ nó cắt ra một **cửa sổ trượt (*sliding window*)** gồm hai nửa tách biệt:
+Mỗi tập chạy (`episode`) trong `v1` là một cuốn băng dài $T = 150$ khung hình liên tiếp cách nhau $\Delta t = 0,2\text{ s}$ (tổng thời lượng $30,0\text{ s}$). Mô hình học bắt chước không nhìn toàn bộ 30 giây cùng lúc, mà tại mỗi bước thời gian hiện tại $t$ nó cắt ra một **cửa sổ trượt (*sliding window*)** gồm hai nửa tách biệt:
 
 ```mermaid
 flowchart LR
-    H0["t - 4 (-0.8 s)"] --> H1["t - 3 (-0.6 s)"]
-    H1 --> H2["t - 2 (-0.4 s)"]
-    H2 --> H3["t - 1 (-0.2 s)"]
-    H3 --> H4["t (0.0 s - Hiện tại)"]
-    H4 ==> W1["t + 1 (+0.2 s)"]
+    H0["t - 4 (-0,8 s)"] --> H1["t - 3 (-0,6 s)"]
+    H1 --> H2["t - 2 (-0,4 s)"]
+    H2 --> H3["t - 1 (-0,2 s)"]
+    H3 --> H4["t (0,0 s - Hiện tại)"]
+    H4 ==> W1["t + 1 (+0,2 s)"]
     W1 --> W2["..."]
-    W2 --> W10["t + 10 (+2.0 s)"]
+    W2 --> W10["t + 10 (+2,0 s)"]
 ```
 
-- **Đầu vào lịch sử ($K = 5$ khung, chỉ số $t - 4, t - 3, t - 2, t - 1, t$):** bao gồm 4 khung quá khứ và 1 khung hiện tại. Vì có **4 khoảng thời gian** giữa 5 mốc nên độ dài lịch sử nhìn lại là $(5 - 1) \times 0.2 = \mathbf{0.8\text{ s}}$. Khoảng $0.8\text{ s}$ đủ để mô hình đa khung hình nhận ra vận tốc ngang khi xe đang chuyển làn hoặc xu hướng phanh của xe phía trước.
-- **Đầu ra mục tiêu ($N = 10$ bước, chỉ số $t + 1, \dots, t + 10$):** gồm 10 vị trí tương lai của tâm xe `ego`, trải dài từ $+0.2\text{ s}$ đến $10 \times 0.2 = \mathbf{2.0\text{ s}}$ phía trước. Ở vận tốc ~`22 m/s`, `2.0 s` tương ứng quãng đường ~`44 m` — đủ xa để hoạch định trọn vẹn một nhịp chuyển làn mượt, nhưng không quá xa đến mức tương lai trở nên bất định hoàn toàn do xe khác đổi ý.
+- **Đầu vào lịch sử ($K = 5$ khung, chỉ số $t - 4, t - 3, t - 2, t - 1, t$):** bao gồm 4 khung quá khứ và 1 khung hiện tại. Vì có **4 khoảng thời gian** giữa 5 mốc nên độ dài lịch sử nhìn lại là $(5 - 1) \times 0,2 = \mathbf{0,8\text{ s}}$. Khoảng $0,8\text{ s}$ đủ để mô hình đa khung hình nhận ra vận tốc ngang khi xe đang chuyển làn hoặc xu hướng phanh của xe phía trước.
+- **Đầu ra mục tiêu ($N = 10$ bước, chỉ số $t + 1, \dots, t + 10$):** gồm 10 vị trí tương lai của tâm xe `ego`, trải dài từ $+0,2\text{ s}$ đến $10 \times 0,2 = \mathbf{2,0\text{ s}}$ phía trước. Ở vận tốc ~`22 m/s`, `2,0 s` tương ứng quãng đường ~`44 m` — đủ xa để hoạch định trọn vẹn một nhịp chuyển làn mượt, nhưng không quá xa đến mức tương lai trở nên bất định hoàn toàn do xe khác đổi ý.
 - **Công thức đếm số cửa sổ mỗi tập chạy:** Để có đủ 4 khung trước $t$ và 10 khung sau $t$, chỉ số $t$ (đánh số từ `0` đến `T - 1`) phải thỏa mãn:
   $$K - 1 \le t \le T - 1 - N \quad \Longleftrightarrow \quad 4 \le t \le 139$$
   Số cửa sổ hợp lệ trên mỗi tập `150` khung là $139 - 4 + 1 = T - K - N + 1 = 150 - 5 - 10 + 1 = \mathbf{136\text{ cửa sổ}}$.
@@ -64,15 +64,15 @@ Nếu đưa thẳng tọa độ `world frame` vào mạng nơ-ron, mô hình s�
 2. **Vận tốc (chỉ quay, không tịnh tiến — [`vectors_world_to_ego`](../../src/hwil/transforms.py#L52-L69)):**
    Vận tốc là véc-tơ tự do (đạo hàm vị trí theo thời gian), nên chỉ quay góc $-\psi_t$ mà **không trừ vị trí** (và trong hợp đồng dự án này cũng giữ vận tốc đối đất đã quay sang hệ trục `ego`, bảo toàn chuẩn tốc độ $\|v_e\| = \|v_w\|$).
 3. **Tại sao phải tính trung gian bằng `float64` trước khi ép về `float32`?**
-   Trên cao tốc dài hàng nghìn mét, `float32` chỉ có ~7 chữ số thập phân có nghĩa (ở $x_w \approx 2.000\text{ m}$, bước lượng tử ULP đã cỡ $1.2 \times 10^{-4}\text{ m}$). Ép sang `float64` ngay đầu [`transforms.py`](../../src/hwil/transforms.py#L37-L41) giúp phép trừ $x_w - x_t$ và lượng giác đạt sai số khứ hồi $< 10^{-11}\text{ m}$ ngay cả khi $x_w$ tới $10.000\text{ m}$.
+   Trên cao tốc dài hàng nghìn mét, `float32` chỉ có ~7 chữ số thập phân có nghĩa (ở $x_w \approx 2.000\text{ m}$, bước lượng tử ULP đã cỡ $1,2 \times 10^{-4}\text{ m}$). Ép sang `float64` ngay đầu [`transforms.py`](../../src/hwil/transforms.py#L37-L41) giúp phép trừ $x_w - x_t$ và lượng giác đạt sai số khứ hồi $< 10^{-11}\text{ m}$ ngay cả khi $x_w$ tới $10.000\text{ m}$.
 
 ### 2.3. Vì sao biểu diễn góc bằng $(\cos\Delta\psi, \sin\Delta\psi)$ thay vì góc radian thô?
 
 Mọi góc hướng sau khi đưa về `ego frame` ($\Delta\psi = \mathrm{wrap}(\psi - \psi_t) \in [-\pi, \pi)$) đều được tách thành cặp $(\cos\Delta\psi, \sin\Delta\psi)$ trong [`build_episode_windows`](../../src/hwil/dataset.py#L209-L216). Lý do là **sự gián đoạn bước nhảy tại biên $\pm\pi$**:
 
-- Trên đường tròn vật lý, góc $+\pi - 0.01 \approx +3.1316\text{ rad}$ và góc $-\pi + 0.01 \approx -3.1316\text{ rad}$ gần như trùng khít nhau (chỉ lệch $0.02\text{ rad} \approx 1.1^\circ$).
-- Nhưng nếu đưa con số thô vào mạng tuyến tính hoặc tính `mean`/`std`, khoảng cách số học giữa chúng nhảy vọt lên $6.263\text{ rad}$! Trung bình cộng của hai góc đó lại ra $0.0\text{ rad}$ (quay ngược $180^\circ$ về phía trước — sai hoàn toàn!).
-- Ngược lại, ánh xạ $\Delta\psi \mapsto (\cos\Delta\psi, \sin\Delta\psi)$ nhúng vòng tròn $S^1$ một cách **liên tục, trơn và đơn ánh** vào $\mathbb{R}^2$: tại hai góc trên, cả hai đều cho xấp xỉ $(-0.99995, \pm 0.01)$, rất gần nhau theo khoảng cách Euclid và có đạo hàm mượt ở mọi hướng.
+- Trên đường tròn vật lý, góc $+\pi - 0,01 \approx +3,1316\text{ rad}$ và góc $-\pi + 0,01 \approx -3,1316\text{ rad}$ gần như trùng khít nhau (chỉ lệch $0,02\text{ rad} \approx 1,1^\circ$).
+- Nhưng nếu đưa con số thô vào mạng tuyến tính hoặc tính `mean`/`std`, khoảng cách số học giữa chúng nhảy vọt lên $6,263\text{ rad}$! Trung bình cộng của hai góc đó lại ra $0,0\text{ rad}$ (quay ngược $180^\circ$ về phía trước — sai hoàn toàn!).
+- Ngược lại, ánh xạ $\Delta\psi \mapsto (\cos\Delta\psi, \sin\Delta\psi)$ nhúng vòng tròn $S^1$ một cách **liên tục, trơn và đơn ánh** vào $\mathbb{R}^2$: tại hai góc trên, cả hai đều cho xấp xỉ $(-0,99995, \pm 0,01)$, rất gần nhau theo khoảng cách Euclid và có đạo hàm mượt ở mọi hướng.
 
 ### 2.4. Vì sao toàn bộ $K$ khung lịch sử và $N$ `waypoint` phải quy về CÙNG tư thế hiện tại $t$?
 
@@ -90,18 +90,18 @@ Rò rỉ dữ liệu là lỗi chí mạng khiến điểm `ADE`/`FDE` lúc test
 | Dạng rò rỉ | Bản chất lỗi nếu làm sai | Cơ chế chặn trong mã nguồn & kiểm thử |
 |---|---|---|
 | **1. Rò rỉ thời gian (*Temporal leakage*)** | Khi tạo đặc trưng đầu vào tại bước $t$, code vô tình đọc nhầm sang khung $t+1$ (lệch chỉ số mảng `off-by-one`), hoặc tính thống kê cửa sổ có dính khung tương lai. | - Hàm [`assert_no_temporal_leakage`](../../src/hwil/dataset.py#L84-L110) kiểm tra tường minh `hist_indices <= t`, `hist_indices[:, -1] == t` và `t + 1 <= target_indices <= t + N` (`max(hist) < min(target)`).<br>- [`build_window`](../../src/hwil/dataset.py#L261-L323) và [`build_episode_windows`](../../src/hwil/dataset.py#L176-L258) chỉ cắt lát `ego[hist_indices]` / `neighbors[hist_indices]` cho đầu vào.<br>- **Poison test** ([`test_temporal_leakage_guard_and_future_poison_isolation`](../../tests/test_dataset.py#L172-L219)): gán `NaN` và `1e30` vào toàn bộ khung $> t$, chứng minh `ego_hist` và `nbr_hist` vẫn hữu hạn và trùng khít từng bit với bản sạch. |
-| **2. Rò rỉ giữa các tập (*Split & Normalizer leakage*)** | Chia ngẫu nhiên 35.904 cửa sổ sang `train/val/test`, hoặc tính `mean`/`std` chuẩn hóa trên toàn bộ `v1` trước khi chia tập. Vì cửa sổ $t$ (thuộc `train`) và $t+1$ (rơi vào `test`) cách nhau đúng `0.2 s`, chúng trùng tới **4/5 khung lịch sử** và **9/10 waypoint** — mô hình chỉ cần nhớ bài là đạt sai số gần `0`! | - Chia `70/15/15` ở mức **`episode`** bằng [`split_episodes`](../../src/hwil/split.py#L119-L162) + [`assert_no_leakage`](../../src/hwil/split.py#L91-L116).<br>- Kiểm tra lại ở mức cửa sổ bằng [`assert_window_splits_disjoint`](../../src/hwil/dataset.py#L656-L667) (không một cửa sổ nào của `val`/`test` mang `episode_id` trùng với `train`).<br>- [`Normalizer.fit`](../../src/hwil/dataset.py#L349-L407) chỉ nhận `datasets["train"]`, lưu kèm mã băm SHA-256 của `split.json` (`split_file_sha256`), được kiểm chứng bởi test ghi đè dữ liệu cực đoan lên mọi tệp `val/test` trên đĩa mà thống kê `normalizer.json` không đổi một bit ([`test_normalizer_fits_train_only...`](../../tests/test_dataset.py#L222-L290)). |
+| **2. Rò rỉ giữa các tập (*Split & Normalizer leakage*)** | Chia ngẫu nhiên 35.904 cửa sổ sang `train/val/test`, hoặc tính `mean`/`std` chuẩn hóa trên toàn bộ `v1` trước khi chia tập. Vì cửa sổ $t$ (thuộc `train`) và $t+1$ (rơi vào `test`) cách nhau đúng `0,2 s`, chúng trùng tới **4/5 khung lịch sử** và **9/10 waypoint** — mô hình chỉ cần nhớ bài là đạt sai số gần `0`! | - Chia `70/15/15` ở mức **`episode`** bằng [`split_episodes`](../../src/hwil/split.py#L119-L162) + [`assert_no_leakage`](../../src/hwil/split.py#L91-L116).<br>- Kiểm tra lại ở mức cửa sổ bằng [`assert_window_splits_disjoint`](../../src/hwil/dataset.py#L656-L667) (không một cửa sổ nào của `val`/`test` mang `episode_id` trùng với `train`).<br>- [`Normalizer.fit`](../../src/hwil/dataset.py#L349-L407) chỉ nhận `datasets["train"]`, lưu kèm mã băm SHA-256 của `split.json` (`split_file_sha256`), được kiểm chứng bởi test ghi đè dữ liệu cực đoan lên mọi tệp `val/test` trên đĩa mà thống kê `normalizer.json` không đổi một bit ([`test_normalizer_fits_train_only...`](../../tests/test_dataset.py#L222-L290)). |
 
 ### 2.6. Chuẩn hóa Z-score, ngưỡng dưới `std_floor` và mặt nạ `nbr_mask`
 
 Các đặc trưng đầu vào có thang đo chênh nhau hàng nghìn lần: vị trí dọc `nbr_x` có độ lệch chuẩn ~`54,75 m`, tốc độ dọc `ego_vx` ~`21,94 m/s`, trong khi `cos(heading)` luôn xấp xỉ `0,9997` với độ lệch chuẩn thực tế trên `v1` chỉ khoảng **`0,0027`**!
 
-- **Chuẩn hóa Z-score kèm `std_floor = 0.01`:**
+- **Chuẩn hóa Z-score kèm `std_floor = 0,01`:**
   Với mỗi đặc trưng $j$, [`Normalizer.fit`](../../src/hwil/dataset.py#L376-L395) tính trung bình $\mu_j$ và độ lệch chuẩn $\sigma_j$ ở `float64` trên tập `train`, sau đó kẹp mẫu số:
   $$\tilde{\sigma}_j = \max(\sigma_j, \text{std\_floor}), \qquad x_{\text{norm}, j} = \frac{x_j - \mu_j}{\tilde{\sigma}_j}$$
-  Nếu không có `std_floor = 0.01`:
+  Nếu không có `std_floor = 0,01`:
   1. Ở các bài test quỹ đạo thẳng đều ($y \equiv 0, \cos\Delta\psi \equiv 1$), $\sigma = 0$ sẽ gây phép chia cho `0` tạo ra `NaN`/`Inf`.
-  2. Trên dữ liệu thật `v1`, $\sigma_{\cos} \approx 0.0027$ quá nhỏ sẽ phóng đại mọi dao động góc lái nhỏ lên gần **370 lần**; khi sang Phase 5 đánh giá ở mật độ giao thông cao cần đánh lái gắt hơn ($\cos(0.35) \approx 0.94$), giá trị chuẩn hóa sẽ vọt lên âm hàng chục đơn vị làm mất ổn định mạng. Với `std_floor = 0.01`, cả `ego` và `nbr` đều kẹp gọn mẫu số của `cos(heading)` ở `0.01`, trong khi các đặc trưng còn lại ($\sigma \ge 0.024$) giữ nguyên độ lệch chuẩn thực nghiệm.
+  2. Trên dữ liệu thật `v1`, $\sigma_{\cos} \approx 0,0027$ quá nhỏ sẽ phóng đại mọi dao động góc lái nhỏ lên gần **370 lần**; khi sang Phase 5 đánh giá ở mật độ giao thông cao cần đánh lái gắt hơn ($\cos(0,35) \approx 0,94$), giá trị chuẩn hóa sẽ vọt lên âm hàng chục đơn vị làm mất ổn định mạng. Với `std_floor = 0,01`, cả `ego` và `nbr` đều kẹp gọn mẫu số của `cos(heading)` ở `0,01`, trong khi các đặc trưng còn lại ($\sigma \ge 0,024$) giữ nguyên độ lệch chuẩn thực nghiệm.
 - **Mặt nạ xe lân cận `nbr_mask` ở 3 thời điểm:**
   Mảng xe lân cận luôn có kích thước cố định `M = 8` ô mỗi khung, kèm `nbr_mask` kiểu `bool` (`True` = xe thật, `False` = ô đệm trống):
   1. *Trước và sau khi biến đổi sang `ego frame`* ([`dataset.py`](../../src/hwil/dataset.py#L220-L239)): ô đệm chứa `(0, 0)` ở `world frame`; nếu không xóa về `0.0` theo `nbr_mask`, phép `world_to_ego((0, 0), ego_xy, ...)` sẽ biến ô trống thành một "xe ma" nằm tại tọa độ $(-x_t, -y_t)$ cách hàng trăm mét phía sau!
@@ -125,7 +125,7 @@ Trong PyTorch, quy trình cấp dữ liệu tách làm hai lớp rõ ràng tại
 
 | Phương án chia tập | Phân tích ưu / nhược điểm | Quyết định |
 |---|---|---|
-| **Chia ngẫu nhiên theo `frame` / cửa sổ** | Dễ code nhất (`random_split` của PyTorch), nhưng gây **rò rỉ dữ liệu nghiêm trọng**: hai cửa sổ kế tiếp cách nhau `0.2 s` gần như trùng khít, làm sai số `val`/`test` thấp giả tạo và mất khả năng phát hiện *overfitting*. | **Loại tuyệt đối.** |
+| **Chia ngẫu nhiên theo `frame` / cửa sổ** | Dễ code nhất (`random_split` của PyTorch), nhưng gây **rò rỉ dữ liệu nghiêm trọng**: hai cửa sổ kế tiếp cách nhau `0,2 s` gần như trùng khít, làm sai số `val`/`test` thấp giả tạo và mất khả năng phát hiện *overfitting*. | **Loại tuyệt đối.** |
 | **Chia cắt khúc thời gian trong cùng `episode`** *(ví dụ `0..21 s` cho `train`, `21..25,5 s` cho `val`, `25,5..30 s` cho `test`)* | Tránh trùng cửa sổ trực tiếp nếu bỏ đệm biên $K+N$, nhưng có hai nhược điểm lớn: (1) mỗi đoạn bị cắt cụt mất thêm biên cửa sổ, và tệ hơn là (2) **lệch phân phối theo thời gian** — tập `train` toàn giai đoạn đầu mới khởi hành, còn `test` toàn giai đoạn cuối đường đông, đồng thời cùng một bố cục đám xe (`seed`) vẫn xuất hiện ở cả 3 tập. | **Loại.** |
 | **Chia `70/15/15` theo `episode`** ([`split.py`](../../src/hwil/split.py#L119-L162)) | Mỗi `episode` là một lần chạy mô phỏng độc lập với `seed` riêng; cả `train`, `val`, `test` đều bao phủ trọn vẹn hành trình `0..30 s` (mỗi tập chạy đóng góp trọn `136` cửa sổ) và không có bất kỳ phương tiện hay tình huống giao thông chung nào giữa các tập. | **Chọn** (`185 / 40 / 39` episode trên `v1`). |
 
@@ -166,7 +166,7 @@ Kiểm tra trực tiếp `git log origin/main..HEAD` trên nhánh `feat/03-datas
 2. **Bẫy làm tròn số thực `180 * 0.7` khi chia tập:** như đã phân tích ở mục 3.2, việc chuyển sang `Decimal` trong Hamilton rounding ngay từ commit `9b62cbd` đã loại bỏ hoàn toàn sai số nhị phân này.
 
 Bên cạnh đó, trong quá trình hoàn thiện nhánh có **hai chỉnh sửa thực tế đáng ghi nhận**:
-- **Commit `cbf5af3` (`docs: drop machine-specific path from EXP-03 command`):** Ở commit tài liệu `a4ffb31` ngay trước đó, dòng ghi lệnh chạy của `EXP-03` trong [`docs/EXPERIMENTS.md`](../EXPERIMENTS.md#L71) đã sơ suất dán nguyên đường dẫn thư mục dữ liệu tuyệt đối trên máy chạy thực nghiệm vào biến `HWIL_DATA_ROOT=...`. Commit `cbf5af3` sửa lại thành `HWIL_DATA_ROOT=$PWD/data .venv/bin/python scripts/build_splits.py --config configs/dataset_v1.yaml` để mọi hướng dẫn tái lập trong repo hoàn toàn độc lập với máy cá nhân.
+- **Commit `cbf5af3` (`docs: drop machine-specific path from EXP-03 command`):** Ở commit tài liệu `a4ffb31` ngay trước đó, dòng ghi lệnh chạy của `EXP-03` trong [`docs/EXPERIMENTS.md`](../EXPERIMENTS.md#exp-03--chia-tập-theo-episode-và-chuẩn-hóa-trên-tập-huấn-luyện) đã sơ suất dán nguyên đường dẫn thư mục dữ liệu tuyệt đối trên máy chạy thực nghiệm vào biến `HWIL_DATA_ROOT=...`. Commit `cbf5af3` sửa lại thành `HWIL_DATA_ROOT=$PWD/data .venv/bin/python scripts/build_splits.py --config configs/dataset_v1.yaml` để mọi hướng dẫn tái lập trong repo hoàn toàn độc lập với máy cá nhân.
 - **Điều chỉnh vị trí hộp chú giải khi kiểm tra mắt hình [`sample_window.png`](../../results/figures/sample_window.png):** Ở lần xuất ảnh đầu tiên trước commit `b035ced`, đặt `legend` ở góc trên bên trái (`upper left`) vô tình che mờ một xe lân cận ở làn trái phía sau ($x_e \approx -14\text{ m}, y_e = -8\text{ m}$); đổi sang `loc="lower left"` giúp toàn bộ 4 xe lân cận, vệt lịch sử và 10 điểm đích hiển thị rõ ràng không bị chồng lấp.
 
 ---

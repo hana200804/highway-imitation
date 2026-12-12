@@ -79,7 +79,7 @@ Vì kinematics cung cấp tọa độ và vận tốc chính xác tuyệt đối
 
 ## Kết quả
 
-EXP-20 chạy xong trên Colab CPU High-RAM với `SDL_VIDEODRIVER=offscreen`. Kiểm tra ảnh mất 10 s, thu thập mất 620 s và chia tập mất 3 s. `split.json` có cùng SHA-256 với Phase 4. Huấn luyện ba seed song song mất 1080 s, đánh giá open-loop mất 18 s và harness closed-loop xử lý 800 episode trong 1371,18 s với 6 tiến trình.
+EXP-20 chạy xong trên Colab CPU High-RAM với `SDL_VIDEODRIVER=offscreen`. Kiểm tra ảnh mất 10 s, thu thập mất 620 s và chia tập mất 3 s. `split.json` có cùng SHA-256 với Phase 4. Huấn luyện ba seed song song mất 1.080 s, đánh giá open-loop mất 18 s và harness closed-loop xử lý 800 episode trong 1.371,18 s với 6 tiến trình.
 
 Kết quả chỉ dùng ảnh là âm tính. ADE/FDE kiểm thử qua ba seed là **0,3879 ± 0,0312 / 0,7335 ± 0,0648 m**, so với **0,2199 / 0,4967 m** của mốc vận tốc không đổi và **0,1332 ± 0,0121 / 0,2801 ± 0,0281 m** của Transformer Phase 4.
 
