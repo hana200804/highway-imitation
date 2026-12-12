@@ -29,10 +29,10 @@ flowchart LR
 
 ## Bắt đầu nhanh
 
-Yêu cầu Python 3.12 và `uv`. `pyproject.toml` định tuyến riêng PyTorch sang wheel CPU, mọi dữ liệu và checkpoint nằm ngoài Git dưới `$HWIL_DATA_ROOT` (mặc định `./data`).
+Yêu cầu Python 3.12 và `uv`. `pyproject.toml` định tuyến riêng PyTorch sang wheel CPU; mọi dữ liệu và checkpoint nằm ngoài Git dưới `$HWIL_DATA_ROOT` (mặc định `./data`). Chỉ hỗ trợ và kiểm thử trên **Linux, Windows và Google Colab** (không hỗ trợ macOS vì `torch==2.10.0+cpu` không tồn tại trên chỉ mục wheel CPU cho macOS).
 
 ```bash
-# Linux / macOS
+# Linux
 uv venv --python 3.12
 uv pip install --python .venv/bin/python -r requirements.txt -e ".[dev]"
 .venv/bin/ruff check . && .venv/bin/python -m pytest -q
@@ -61,8 +61,8 @@ Mọi số liệu bên dưới trích trực tiếp từ lần chạy thật (tr
 | Open-loop — Transformer năm khung (BC) | ADE `0,1332 ± 0,0121 m` · FDE `0,2801 ± 0,0281 m` | Tập test `v1` ([open_loop_v1.md](results/open_loop_v1.md)) |
 | Closed-loop — Transformer BC (`normal` / `dense`) | Va chạm `32,33 ± 27,65%` / `68,33 ± 19,50%` | Quãng đường `521,89 ± 63,04 m` / `315,86 ± 80,81 m` ([closed_loop_v1.md](results/closed_loop_v1.md)) |
 | Closed-loop — DAgger vòng 3 (`normal` / `dense`) | Va chạm `28,33 ± 20,50%` / `78,67 ± 21,22%` | Quãng đường `542,22 ± 55,51 m` / `287,52 ± 85,84 m`; tăng va chạm ở `dense` ([dagger_v1.md](results/dagger_v1.md), [EXP-09](docs/EXPERIMENTS.md#exp-09--ba-vòng-dagger-và-so-sánh-ghép-cặp-với-behavior-cloning)) |
-| Ngôn ngữ kinematics — Open-loop (414 cửa sổ thao tác) | ADE `0,5921 ± 0,0115 m` (đúng) vs `1,5791 ± 0,0478 m` (ngẫu nhiên) | Prefix rỗng `1,0721 ± 0,0305 m`, Phase 4 `1,0650 ± 0,0490 m` ([language_v1.md](results/language_v1.md)) |
-| Ngôn ngữ kinematics — Closed-loop (seed 0, 80 thao tác) | 2 s: `12/80` vs `12/80` · 4 s: `33/80` vs `13/80` (`p = 1,9 × 10⁻⁶`) | 2 s: đúng `32,00%` (va chạm `9,00%`), ngẫu nhiên `31,00%` (`12,00%`), rỗng `24,00%` (`4/80`, `9,00%`), Phase 4 `21,00%` (`1/80`, `11,00%`) ([language_v1.md](results/language_v1.md), [language_v1_r4.md](results/language_v1_r4.md)) |
+| Ngôn ngữ kinematics — Open-loop *oracle-conditioned* (414 cửa sổ thao tác) | ADE `0,5921 ± 0,0115 m` (đúng) vs `1,5791 ± 0,0478 m` (ngẫu nhiên) | Lệnh đúng suy từ hành vi tương lai của chuyên gia (nhãn **oracle**, là cận trên); prefix rỗng `1,0721 ± 0,0305 m`, Phase 4 `1,0650 ± 0,0490 m` ([language_v1.md](results/language_v1.md)) |
+| Ngôn ngữ kinematics — Closed-loop (seed 0, 80 thao tác, lệnh phát từ benchmark) | 2 s: `12/80` vs `12/80` · 4 s: `33/80` vs `13/80` (`p = 1,9 × 10⁻⁶`) | Yêu cầu benchmark phát ở trạng thái hiện tại; 2 s: đúng `32,00%` (va chạm `9,00%`), ngẫu nhiên `31,00%` (`12,00%`), rỗng `24,00%` (`4/80`, `9,00%`), Phase 4 `21,00%` (`1/80`, `11,00%`) ([language_v1.md](results/language_v1.md), [language_v1_r4.md](results/language_v1_r4.md)) |
 | Pixel CNN Phase 10 (`EXP-20`–`EXP-24`) | ADE test `v1`: `0,3879 m` → `0,16076 m` · Closed-loop: `32/80` vs `19/80` (ngẫu nhiên) & `21/80` (rỗng) | Vẫn cao hơn mốc Transformer `0,1332 m`; `EXP-24` dùng bộ phân tích lệnh theo luật ([EXP-23](results/pixels_speed_v2.md), [EXP-24](results/language_pixels_v2.md)) |
 | Độ trễ CPU `v1.0` fp32 seed 0 (batch 1, 1 luồng, `--return-command`) | BC: forward `0,460 / 0,745 ms`, `predict` `1,162 / 1,982 ms` · Ngôn ngữ (rỗng): forward `0,571 / 0,948 ms`, `predict` `1,237 / 2,062 ms` | Tuổi quan sát p50/p95 `0,000 / 0,000 ms` trên Windows ([latency_v1.md](results/latency_v1.md#đo-lại-hai-gói-phát-hành-v10)) |
 
