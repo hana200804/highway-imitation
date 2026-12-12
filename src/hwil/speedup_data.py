@@ -19,6 +19,7 @@ def fixed_class_weights(original: np.ndarray, labels: np.ndarray, power: float) 
 
 
 def speed_band(speeds: np.ndarray, anchor_mps: Sequence[float]) -> np.ndarray:
+    """Return a boolean mask for speeds within the inclusive ``anchor_mps`` band."""
     lower, upper = anchor_mps
     if not (np.isfinite(lower) and np.isfinite(upper) and 0 < lower <= upper):
         raise ValueError("Expected an ordered, positive speed band")

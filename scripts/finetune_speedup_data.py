@@ -35,6 +35,7 @@ def load_supplement(
     config: Config,
     run: Config,
 ) -> tuple[LanguageWindowDataset, np.ndarray, Config]:
+    """Load disjoint supplemental SPEED_UP windows matching the original oracle and vocabulary."""
     split_path = supplement_dir / "splits" / "split.json"
     split_hash = compute_file_sha256(split_path)
     split = load_split(split_path, dataset_dir=supplement_dir)
@@ -95,6 +96,7 @@ def fit_arm(
     supplement: LanguageWindowDataset,
     indices: np.ndarray,
 ) -> None:
+    """Fine-tune one arm with optional supplemental SPEED_UP windows and fixed class weights."""
     model, checkpoint = load_checkpoint(initial)
     run = checkpoint["run_config"]
     seed = run["seed"]

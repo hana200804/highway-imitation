@@ -62,6 +62,37 @@ def test_evaluation_seeds_must_be_disjoint_from_collection_even_if_reserved():
         held_out_seeds(99999, 1, [])
 
 
+def test_step_observer_uses_the_original_ego_crash_flag_after_replacement():
+    config = load_data_config(CONFIGS / "data_v1.yaml")
+    config["env"]["config"].update(duration=0.2, vehicles_count=0)
+    live_env = None
+    telemetry = []
+
+    def capture_env(env):
+        nonlocal live_env
+        live_env = env
+
+    def replace_ego(trace):
+        assert live_env is not None
+        replacement = trace.post_env.vehicle
+        replacement.crashed = True
+        live_env.vehicle = replacement
+
+    result = evaluate_episode(
+        config,
+        3,
+        prepare_env=capture_env,
+        step_callback=replace_ego,
+        step_observer=telemetry.append,
+    )
+
+    (step,) = telemetry
+    assert step.post_ego.crashed
+    assert step.terminated is False
+    assert result["crashed"] is False
+    assert step.truncated
+
+
 def _write_checkpoints(config, root, episode):
     dataset_dir = root / "datasets" / "v1"
     splits = dataset_dir / "splits"
@@ -167,7 +198,7 @@ def test_pixel_closed_loop_reports_share_an_output_directory(tmp_path):
                 tmp_path / "figures" / f"{name}.png",
             )
         )
-    assert set(path for path in tmp_path.rglob("*") if path.is_file()) == report_paths
+    assert {path for path in tmp_path.rglob("*") if path.is_file()} == report_paths
 
 
 def test_dagger_hook_retains_each_anchor_without_changing_beta_zero_trajectory(

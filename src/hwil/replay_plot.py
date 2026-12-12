@@ -209,74 +209,57 @@ def _draw_vehicle(
         )
 
 
-def render_snapshot_rgb(snap: FrameSnapshot) -> np.ndarray:
-    """Render one FrameSnapshot to an RGB uint8 array of shape (H, W, 3)."""
-    fig = Figure(
-        figsize=(FRAME_WIDTH_PX / DPI, FRAME_HEIGHT_PX / DPI), dpi=DPI, facecolor="#ffffff"
-    )
-    canvas = FigureCanvasAgg(fig)
-    ax = fig.add_axes([0.055, 0.165, 0.925, 0.615])
-    ax.set_facecolor("#f8fafc")
-
-    x_min = snap.ego.x - WINDOW_BEHIND_M
-    x_max = snap.ego.x + WINDOW_AHEAD_M
-    road_mid_y = (
-        0.5 * (snap.lane_centers_y[0] + snap.lane_centers_y[-1]) if snap.lane_centers_y else 6.0
-    )
-    half_h = WINDOW_HEIGHT_M / 2.0
-    y_center = float(np.clip(road_mid_y, snap.ego.y - (half_h - 3.0), snap.ego.y + (half_h - 3.0)))
-    y_min = y_center - half_h
-    y_max = y_center + half_h
-
-    # Road surface and lane markings in world coordinates so dashes scroll with ego motion.
-    if snap.lane_centers_y:
-        top_edge = snap.lane_centers_y[0] - snap.lane_width_m / 2.0
-        bot_edge = snap.lane_centers_y[-1] + snap.lane_width_m / 2.0
-        ax.add_patch(
-            patches.Rectangle(
-                (x_min, top_edge),
-                WINDOW_WIDTH_M,
-                bot_edge - top_edge,
-                facecolor="#e2e8f0",
-                edgecolor="none",
-                zorder=1,
-            )
+def _draw_road(ax: Axes, snap: FrameSnapshot, x_min: float, x_max: float) -> None:
+    if not snap.lane_centers_y:
+        return
+    top_edge = snap.lane_centers_y[0] - snap.lane_width_m / 2.0
+    bot_edge = snap.lane_centers_y[-1] + snap.lane_width_m / 2.0
+    ax.add_patch(
+        patches.Rectangle(
+            (x_min, top_edge),
+            WINDOW_WIDTH_M,
+            bot_edge - top_edge,
+            facecolor="#e2e8f0",
+            edgecolor="none",
+            zorder=1,
         )
-        ax.plot([x_min, x_max], [top_edge, top_edge], color="#334155", linewidth=1.8, zorder=2)
-        ax.plot([x_min, x_max], [bot_edge, bot_edge], color="#334155", linewidth=1.8, zorder=2)
+    )
+    ax.plot([x_min, x_max], [top_edge, top_edge], color="#334155", linewidth=1.8, zorder=2)
+    ax.plot([x_min, x_max], [bot_edge, bot_edge], color="#334155", linewidth=1.8, zorder=2)
 
-        dash_period = 10.0
-        dash_len = 4.5
-        k_start = int(np.floor(x_min / dash_period))
-        k_stop = int(np.ceil(x_max / dash_period))
-        for lane_idx, cy in enumerate(snap.lane_centers_y):
-            ax.plot(
-                [x_min, x_max],
-                [cy, cy],
-                color="#cbd5e1",
-                linestyle=":",
-                linewidth=0.7,
-                zorder=1.5,
-            )
-            ax.text(
-                x_min + 1.0,
-                cy,
-                f"L{lane_idx}",
-                fontsize=7.5,
-                color="#64748b",
-                va="center",
-                ha="left",
-                zorder=2,
-            )
-            if lane_idx < len(snap.lane_centers_y) - 1:
-                div_y = cy + snap.lane_width_m / 2.0
-                for k in range(k_start, k_stop):
-                    x0 = max(x_min, k * dash_period)
-                    x1 = min(x_max, k * dash_period + dash_len)
-                    if x1 > x0:
-                        ax.plot([x0, x1], [div_y, div_y], color="#64748b", linewidth=1.2, zorder=2)
+    dash_period = 10.0
+    dash_len = 4.5
+    k_start = int(np.floor(x_min / dash_period))
+    k_stop = int(np.ceil(x_max / dash_period))
+    for lane_idx, cy in enumerate(snap.lane_centers_y):
+        ax.plot(
+            [x_min, x_max],
+            [cy, cy],
+            color="#cbd5e1",
+            linestyle=":",
+            linewidth=0.7,
+            zorder=1.5,
+        )
+        ax.text(
+            x_min + 1.0,
+            cy,
+            f"L{lane_idx}",
+            fontsize=7.5,
+            color="#64748b",
+            va="center",
+            ha="left",
+            zorder=2,
+        )
+        if lane_idx < len(snap.lane_centers_y) - 1:
+            div_y = cy + snap.lane_width_m / 2.0
+            for k in range(k_start, k_stop):
+                x0 = max(x_min, k * dash_period)
+                x1 = min(x_max, k * dash_period + dash_len)
+                if x1 > x0:
+                    ax.plot([x0, x1], [div_y, div_y], color="#64748b", linewidth=1.2, zorder=2)
 
-    # Neighbor vehicles + speed label on the nearest close neighbor.
+
+def _draw_vehicles(ax: Axes, snap: FrameSnapshot) -> None:
     nearest_nbr: VehicleBox | None = None
     nearest_dist = float("inf")
     for nbr in snap.neighbors:
@@ -284,10 +267,7 @@ def render_snapshot_rgb(snap: FrameSnapshot) -> np.ndarray:
         if d < nearest_dist:
             nearest_dist = d
             nearest_nbr = nbr
-        if nbr.crashed:
-            fill, edge = "#fca5a5", "#b91c1c"
-        else:
-            fill, edge = "#94a3b8", "#334155"
+        fill, edge = ("#fca5a5", "#b91c1c") if nbr.crashed else ("#94a3b8", "#334155")
         _draw_vehicle(ax, nbr, facecolor=fill, edgecolor=edge, zorder=4)
 
     if nearest_nbr is not None and nearest_dist <= 28.0:
@@ -303,7 +283,6 @@ def render_snapshot_rgb(snap: FrameSnapshot) -> np.ndarray:
             zorder=8,
         )
 
-    # Ego vehicle (and end-of-step impact outline if crashed during this step).
     if snap.post_ego.crashed:
         ego_fill, ego_edge = "#ef4444", "#7f1d1d"
         _draw_vehicle(
@@ -322,6 +301,8 @@ def render_snapshot_rgb(snap: FrameSnapshot) -> np.ndarray:
         ego_fill, ego_edge = "#2563eb", "#1e3a8a"
     _draw_vehicle(ax, snap.ego, facecolor=ego_fill, edgecolor=ego_edge, zorder=5)
 
+
+def _draw_waypoints(ax: Axes, snap: FrameSnapshot) -> None:
     ego_xy = np.array([[snap.ego.x, snap.ego.y]], dtype=np.float64)
     if snap.expert_waypoints_world is not None:
         exp_curve = np.vstack([ego_xy, snap.expert_waypoints_world])
@@ -335,40 +316,25 @@ def render_snapshot_rgb(snap: FrameSnapshot) -> np.ndarray:
             zorder=6,
             label="Expert waypoints (IDM/MOBIL)",
         )
-
     if snap.pred_waypoints_world is not None:
         pred_curve = np.vstack([ego_xy, snap.pred_waypoints_world])
-        if snap.safety_accepted:
-            ax.plot(
-                pred_curve[:, 0],
-                pred_curve[:, 1],
-                "-o",
-                color="#ea580c",
-                markersize=3.6,
-                linewidth=1.8,
-                zorder=7,
-                label="Predicted waypoints (policy)",
-            )
-        else:
-            ax.plot(
-                pred_curve[:, 0],
-                pred_curve[:, 1],
-                ":x",
-                color="#be123c",
-                markersize=5.0,
-                linewidth=1.8,
-                zorder=7,
-                label="Predicted waypoints (rejected)",
-            )
+        style = ("-o", "#ea580c", 3.6, "Predicted waypoints (policy)")
+        if not snap.safety_accepted:
+            style = (":x", "#be123c", 5.0, "Predicted waypoints (rejected)")
+        fmt, color, markersize, label = style
+        ax.plot(
+            pred_curve[:, 0],
+            pred_curve[:, 1],
+            fmt,
+            color=color,
+            markersize=markersize,
+            linewidth=1.8,
+            zorder=7,
+            label=label,
+        )
 
-    ax.set_xlim(x_min, x_max)
-    ax.set_ylim(y_max, y_min)  # HighwayEnv screen convention: +y (right-hand lanes) downward.
-    ax.set_xlabel("World x [m]  (ego-centred 80 m × 20 m window)", fontsize=8.0, labelpad=2.0)
-    ax.set_ylabel("y [m]", fontsize=8.0, labelpad=2.0)
-    ax.tick_params(labelsize=7.5)
-    if snap.expert_waypoints_world is not None or snap.pred_waypoints_world is not None:
-        ax.legend(loc="lower right", fontsize=7.5, framealpha=0.9, ncol=2)
 
+def _draw_header(fig: Figure, snap: FrameSnapshot) -> None:
     # Keep decision and outcome in separate places so long rejection reasons fit.
     if snap.safety_reason == "EXPERT":
         badge_text, badge_bg, badge_fg = "EXPERT · IDM/MOBIL", "#dbeafe", "#1e40af"
@@ -423,6 +389,40 @@ def render_snapshot_rgb(snap: FrameSnapshot) -> np.ndarray:
         va="center",
         bbox={"boxstyle": "round,pad=0.3", "facecolor": badge_bg, "edgecolor": badge_fg, "lw": 0.8},
     )
+
+
+def render_snapshot_rgb(snap: FrameSnapshot) -> np.ndarray:
+    """Render one FrameSnapshot to an RGB uint8 array of shape (H, W, 3)."""
+    fig = Figure(
+        figsize=(FRAME_WIDTH_PX / DPI, FRAME_HEIGHT_PX / DPI), dpi=DPI, facecolor="#ffffff"
+    )
+    canvas = FigureCanvasAgg(fig)
+    ax = fig.add_axes([0.055, 0.165, 0.925, 0.615])
+    ax.set_facecolor("#f8fafc")
+
+    x_min = snap.ego.x - WINDOW_BEHIND_M
+    x_max = snap.ego.x + WINDOW_AHEAD_M
+    road_mid_y = (
+        0.5 * (snap.lane_centers_y[0] + snap.lane_centers_y[-1]) if snap.lane_centers_y else 6.0
+    )
+    half_h = WINDOW_HEIGHT_M / 2.0
+    y_center = float(np.clip(road_mid_y, snap.ego.y - (half_h - 3.0), snap.ego.y + (half_h - 3.0)))
+    y_min = y_center - half_h
+    y_max = y_center + half_h
+
+    _draw_road(ax, snap, x_min, x_max)
+    _draw_vehicles(ax, snap)
+    _draw_waypoints(ax, snap)
+
+    ax.set_xlim(x_min, x_max)
+    ax.set_ylim(y_max, y_min)  # HighwayEnv screen convention: +y (right-hand lanes) downward.
+    ax.set_xlabel("World x [m]  (ego-centred 80 m × 20 m window)", fontsize=8.0, labelpad=2.0)
+    ax.set_ylabel("y [m]", fontsize=8.0, labelpad=2.0)
+    ax.tick_params(labelsize=7.5)
+    if snap.expert_waypoints_world is not None or snap.pred_waypoints_world is not None:
+        ax.legend(loc="lower right", fontsize=7.5, framealpha=0.9, ncol=2)
+
+    _draw_header(fig, snap)
 
     canvas.draw()
     rgba = np.asarray(canvas.buffer_rgba())

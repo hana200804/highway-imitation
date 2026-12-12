@@ -1,6 +1,5 @@
 """Frozen SigLIP features and their dataset-bound caches."""
 
-import hashlib
 import json
 from collections.abc import Sequence
 from pathlib import Path
@@ -9,15 +8,13 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from hwil.config import Config
+from hwil.config import Config, compute_file_sha256
 
-
-def file_sha256(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+file_sha256 = compute_file_sha256
 
 
 def cache_path(config: Config, data_root: Path, modality: str) -> Path:
+    """Return the version- and revision-scoped embedding cache path for ``modality``."""
     revision = config["pretrained"]["revision"]
     precision = config["pretrained"]["precision"]
     return (
@@ -30,6 +27,7 @@ def cache_path(config: Config, data_root: Path, modality: str) -> Path:
 
 
 def cache_source(config: Config, dataset_dir: Path, modality: str) -> Config:
+    """Build the provenance descriptor that binds an embedding cache to its inputs."""
     source = {
         "model_id": config["pretrained"]["model_id"],
         "revision": config["pretrained"]["revision"],
@@ -67,6 +65,7 @@ def bind_embedding_caches(config: Config, data_root: Path) -> None:
 
 
 def load_text_features(config: Config, root: Path) -> dict[str, Tensor] | None:
+    """Load and validate cached phrase-to-embedding vectors when frozen text is enabled."""
     if not config.get("model", {}).get("text_embedding_dim"):
         return None
     with np.load(cache_path(config, root, "text"), allow_pickle=False) as archive:

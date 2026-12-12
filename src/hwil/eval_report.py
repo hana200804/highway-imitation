@@ -37,6 +37,7 @@ def exact_mcnemar(wins: int, losses: int) -> float:
 
 
 def match_cases(reference: dict[int, dict], candidate: dict[int, dict]) -> None:
+    """Verify two arms evaluated the same environment seeds and instruction requests."""
     if reference.keys() != candidate.keys():
         raise ValueError("Compared arms must use the same environment seeds")
     fields = ("training_seed", "instruction_text", "requested_instruction", "instruction_accepted")

@@ -20,6 +20,7 @@ INSTRUCTIONS = tuple(Instruction)
 def load_language_artifacts(
     language_dir: Path, config: Config, split_hash: str
 ) -> tuple[WordTokenizer, Config]:
+    """Load and verify the tokenizer and annotation snapshot against the active split."""
     snapshot = load_config(language_dir / "config.yaml")["config"]
     if (
         snapshot["split_file_sha256"] != split_hash
@@ -74,7 +75,9 @@ class LanguageWindowDataset(Dataset[dict[str, Any]]):
         self.seed = seed
         self.labels = np.array([INSTRUCTIONS.index(Instruction(label)) for label in labels])
         self._phrases = [tuple(pool[label]) for label in INSTRUCTIONS]
-        if any(text not in self._phrases[label] for label, text in zip(self.labels, texts)):
+        if any(
+            text not in self._phrases[label] for label, text in zip(self.labels, texts, strict=True)
+        ):
             raise ValueError(f"Annotation text outside its paraphrase pool: {annotation_path}")
         self._encodings = [
             [self.encode_text(text) for text in phrases] for phrases in self._phrases
@@ -84,7 +87,10 @@ class LanguageWindowDataset(Dataset[dict[str, Any]]):
         self._drop_instruction = np.zeros(len(windows), dtype=bool)
         self._empty = self.encode_text("")
         self._wording = np.array(
-            [self._phrases[label].index(text) for label, text in zip(self.labels, texts)]
+            [
+                self._phrases[label].index(text)
+                for label, text in zip(self.labels, texts, strict=True)
+            ]
         )
 
     def set_epoch(self, epoch: int) -> None:
@@ -129,6 +135,7 @@ class LanguageWindowDataset(Dataset[dict[str, Any]]):
 def encode_text(
     text: str, tokenizer: WordTokenizer, text_features: dict[str, Tensor] | None
 ) -> dict[str, Tensor]:
+    """Encode an instruction string as cached text features or tokenizer token/mask tensors."""
     if text_features is not None:
         return {"instr_features": text_features[text]}
     tokens, mask = tokenizer.encode(text)

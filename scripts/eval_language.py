@@ -7,7 +7,6 @@ from collections.abc import Iterable, Iterator, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from random import Random
 from time import perf_counter
 
 import torch
@@ -24,9 +23,14 @@ from hwil.language import (
     Reason,
     ValidatorConfig,
     WordTokenizer,
-    sample_paraphrase,
 )
-from hwil.language_eval import BenchmarkInstructionValidator, InstructionRollout, instruction_scene
+from hwil.language_eval import (
+    BenchmarkInstructionValidator,
+    InstructionRollout,
+)
+from hwil.language_eval import (
+    select_feasible_request as choose_request,
+)
 from hwil.language_open_loop import score_language_split
 from hwil.open_loop import held_out_loaders
 from hwil.pixels import PIXEL_POLICY_TYPES
@@ -44,6 +48,7 @@ PROBES = {
 
 
 def checkpoint_paths(root: Path, runs: Path, config: Config, seeds: Sequence[int]) -> dict:
+    """Resolve paired language and baseline checkpoint paths for each training seed."""
     version = config["data"]["version"]
     model = config.get("model_type", "transformer")
     baseline = root / "runs" / config.get("baseline_runs_subdir", "") / model
@@ -59,6 +64,7 @@ def checkpoint_paths(root: Path, runs: Path, config: Config, seeds: Sequence[int
 def load_pair(
     paths: dict, seed: int, config: Config, normalizer: Normalizer
 ) -> tuple[dict, Config]:
+    """Load and verify matched language and no-language checkpoints for one seed."""
     models, checkpoints = {}, {}
     model_type = config.get("model_type", "transformer")
     for key, path in paths.items():
@@ -88,6 +94,7 @@ def load_pair(
 def open_loop_rows(
     paths: dict, config: Config, root: Path, normalizer: Normalizer
 ) -> Iterator[Config]:
+    """Yield per-class open-loop ADE/FDE rows across seeds, splits, and ablation modes."""
     for seed, pair in paths.items():
         models, checkpoint = load_pair(pair, seed, config, normalizer)
         tokenizer = WordTokenizer.from_dict(checkpoint["tokenizer"])
@@ -131,21 +138,8 @@ def open_loop_rows(
         print(f"Open loop complete for training seed {seed}", flush=True)
 
 
-def choose_request(
-    env: AbstractEnv, preferred: int, pools: Config, validator: InstructionValidator, seed: int
-) -> str:
-    labels = tuple(Instruction)
-    ego, scene = instruction_scene(env)
-    rng = Random(seed)
-    for label in labels[preferred:] + labels[:preferred]:
-        text = sample_paraphrase(label, pools, rng)
-        decision = validator.assess(text, ego, scene)
-        if decision.accepted or decision.reason == Reason.INVALID_SCENE:
-            return text
-    raise ValueError("The held-out pool must have an accepted KEEP_LANE phrase")
-
-
 def prepare_probe(env: AbstractEnv, reason: Reason, gap: float) -> None:
+    """Configure a deterministic simulator state that triggers ``reason`` rejection."""
     ego = env.vehicle
     if reason == Reason.AT_SPEED_LIMIT:
         ego.speed = ego.lane.speed_limit
@@ -167,6 +161,7 @@ def closed_loop_rows(
     modes: Sequence[str] = ABLATIONS,
     data_root: Path | None = None,
 ) -> Iterator[Config]:
+    """Yield closed-loop rollout metrics across held-out seeds or invalid-command probes."""
     closed = config["closed_loop"]
     checkpoint_seed = closed["checkpoint_seed"]
     models, checkpoint = load_pair(paths[checkpoint_seed], checkpoint_seed, config, normalizer)
@@ -222,6 +217,7 @@ def closed_loop_rows(
             }
 
             def source(env: AbstractEnv, text: str = PROBES[reason]) -> str:
+                del env
                 return text
 
             setup = partial(prepare_probe, reason=reason, gap=closed["probe_gap_m"])
@@ -265,6 +261,7 @@ def closed_loop_rows(
 
 
 def write_rows(path: Path, rows: Iterable[Config]) -> int:
+    """Stream dictionary rows into a new CSV file and return the row count."""
     with path.open("x", encoding="utf-8", newline="") as stream:
         count = 0
         for row in rows:

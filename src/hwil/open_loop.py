@@ -91,6 +91,7 @@ def held_out_loaders(
     *,
     tokenizer: WordTokenizer | None = None,
 ) -> tuple[dict[str, DataLoader], str]:
+    """Build validation and test DataLoaders verified against split and cache provenance."""
     dataset_dir, split, split_hash = _checkpoint_split(config, data_root, normalizer)
     bind_embedding_caches(config, data_root)
     features = load_text_features(config, data_root)

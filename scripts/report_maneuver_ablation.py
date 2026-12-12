@@ -16,6 +16,7 @@ ARMS = ("baseline", "matched", "targeted")
 
 
 def read_episodes(directory: Path, seed: int) -> dict[int, dict[str, str]]:
+    """Load and validate all 100 paired held-out episodes for one training seed."""
     with (directory / "episodes.csv").open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream))
     episodes = {int(row["seed"]): row for row in rows}
@@ -27,6 +28,7 @@ def read_episodes(directory: Path, seed: int) -> dict[int, dict[str, str]]:
 
 
 def summarize(episodes: list[dict], matched: list[dict]) -> dict:
+    """Compute following, safety, and paired win/loss counts against ``matched``."""
     accepted = sum(row["instruction_accepted"] == "True" for row in episodes)
     followed = sum(row["followed"] == "True" for row in episodes)
     crashes = sum(row["crashed"] == "True" for row in episodes)

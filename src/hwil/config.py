@@ -1,5 +1,6 @@
 """Load experiment settings and record the source revision used for a run."""
 
+import hashlib
 import os
 import subprocess
 from collections.abc import Mapping
@@ -10,6 +11,12 @@ from typing import Any
 import yaml
 
 type Config = dict[str, Any]
+
+
+def compute_file_sha256(path: str | Path) -> str:
+    """Return the hex SHA-256 digest of ``path``."""
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def load_config(path: str | Path, overrides: Mapping[str, Any] | None = None) -> Config:

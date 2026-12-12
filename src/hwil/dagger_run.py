@@ -223,6 +223,78 @@ def _train_seed(
     return path, summary, windows_added, len(dataset)
 
 
+def _load_or_init_provenance(
+    root: Path,
+    repo_dir: Path,
+    config: Config,
+    evaluation: Config,
+    baseline: Path,
+    initial: Path,
+) -> Config:
+    git = git_provenance(repo_dir)
+    if git["dirty"]:
+        raise RuntimeError("DAgger runs require a clean committed tree")
+    provenance = {
+        "git": git,
+        "config": config,
+        "evaluation": evaluation,
+        "baseline_episodes_sha256": compute_file_sha256(baseline),
+        "initial_checkpoint_sha256": compute_file_sha256(initial),
+    }
+    snapshot = root / "run.json"
+    if snapshot.is_file():
+        if _read_json(snapshot) != provenance:
+            raise ValueError("Existing DAgger run provenance differs from these settings")
+    else:
+        _write_json(snapshot, provenance)
+    return provenance
+
+
+def _collect_iteration(
+    pool: ProcessPoolExecutor,
+    config: Config,
+    evaluation: Config,
+    *,
+    data_root: Path,
+    repo_dir: Path,
+    iteration: int,
+    beta: float,
+    previous: Path,
+    seeds: range,
+    collected_path: Path,
+) -> None:
+    if collected_path.is_file():
+        return
+    settings = config["dagger"]
+    collection_started = perf_counter()
+    recorder_settings = {
+        "data_root": data_root,
+        "iteration": iteration,
+        "beta": beta,
+        "policy_checkpoint": previous,
+        "neighbors": config["data"]["neighbors"],
+        "prediction_steps": config["sequence"]["prediction_steps"],
+        "dt": config["sequence"]["dt"],
+        "relabel_every": settings["relabel_every"],
+        "repo_dir": repo_dir,
+    }
+    recorder = DaggerRecorder(**recorder_settings, seeds=seeds)
+    collect = partial(
+        _collect_one,
+        _live_config(evaluation, "normal"),
+        recorder_settings,
+        settings["mixing_seed"],
+    )
+    for count, (seed, episode) in enumerate(
+        zip(seeds, pool.map(collect, seeds), strict=True), start=1
+    ):
+        recorder.add_episode(seed, episode)
+        if count % 6 == 0 or count == len(seeds):
+            print(f"  collected {count}/{len(seeds)} episodes", flush=True)
+    recorder.save()
+    _write_json(collected_path, {"seconds": perf_counter() - collection_started})
+
+
 def run_dagger(
     config_path: Path,
     data_root: Path,
@@ -240,25 +312,11 @@ def run_dagger(
         raise ValueError("--through-iteration must be within the configured rounds")
 
     evaluation = load_eval_config(config_path.parent / settings["evaluation_config"])
-    baseline = data_root / settings["baseline_episodes"]
     root = data_root / "runs" / "dagger_v1"
-    snapshot = root / "run.json"
-    git = git_provenance(repo_dir)
-    if git["dirty"]:
-        raise RuntimeError("DAgger runs require a clean committed tree")
     initial = data_root / "runs" / "transformer" / "seed0" / "best.pt"
-    provenance = {
-        "git": git,
-        "config": config,
-        "evaluation": evaluation,
-        "baseline_episodes_sha256": compute_file_sha256(baseline),
-        "initial_checkpoint_sha256": compute_file_sha256(initial),
-    }
-    if snapshot.is_file():
-        if _read_json(snapshot) != provenance:
-            raise ValueError("Existing DAgger run provenance differs from these settings")
-    else:
-        _write_json(snapshot, provenance)
+    provenance = _load_or_init_provenance(
+        root, repo_dir, config, evaluation, data_root / settings["baseline_episodes"], initial
+    )
 
     base_meta = load_dataset_metadata(data_root / "datasets" / "v1")
     used_seeds = [entry["seed"] for entry in base_meta["episodes"]]
@@ -297,39 +355,23 @@ def run_dagger(
             version = f"v1-dagger{iteration}"
             collected = round_dir / "collection.json"
             print(f"Iteration {iteration}/{iterations} ({version}, beta={beta:g})", flush=True)
-            if not collected.is_file():
-                collection_started = perf_counter()
-                recorder_settings = {
-                    "data_root": data_root,
-                    "iteration": iteration,
-                    "beta": beta,
-                    "policy_checkpoint": previous,
-                    "neighbors": config["data"]["neighbors"],
-                    "prediction_steps": config["sequence"]["prediction_steps"],
-                    "dt": config["sequence"]["dt"],
-                    "relabel_every": settings["relabel_every"],
-                    "repo_dir": repo_dir,
-                }
-                recorder = DaggerRecorder(**recorder_settings, seeds=seeds)
-                collect = partial(
-                    _collect_one,
-                    _live_config(evaluation, "normal"),
-                    recorder_settings,
-                    settings["mixing_seed"],
-                )
-                for count, (seed, episode) in enumerate(
-                    zip(seeds, pool.map(collect, seeds), strict=True), start=1
-                ):
-                    recorder.add_episode(seed, episode)
-                    if count % 6 == 0 or count == len(seeds):
-                        print(f"  collected {count}/{len(seeds)} episodes", flush=True)
-                recorder.save()
-                _write_json(collected, {"seconds": perf_counter() - collection_started})
+            _collect_iteration(
+                pool,
+                config,
+                evaluation,
+                data_root=data_root,
+                repo_dir=repo_dir,
+                iteration=iteration,
+                beta=beta,
+                previous=previous,
+                seeds=seeds,
+                collected_path=collected,
+            )
 
             train_seeds = (
                 eval_settings["training_seeds"]
                 if iteration == iterations
-                else (settings["intermediate_training_seeds"])
+                else settings["intermediate_training_seeds"]
             )
             checkpoints = {}
             runs = []

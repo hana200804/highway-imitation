@@ -9,7 +9,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from random import Random
 from typing import Any
 
 import gymnasium as gym
@@ -21,19 +20,18 @@ from torch import Tensor, nn
 
 from hwil.config import Config
 from hwil.controller import PurePursuitController, to_env_action
-from hwil.dataset import Normalizer, compute_file_sha256
+from hwil.dataset import EGO_SPEED_INDEX, Normalizer, compute_file_sha256
 from hwil.eval import RolloutHook, StepObserver, StepTelemetry, evaluate_episode
 from hwil.language import (
     Instruction,
     InstructionValidator,
-    Reason,
     ValidatorConfig,
     WordTokenizer,
-    sample_paraphrase,
 )
-from hwil.language_eval import InstructionRollout, instruction_scene
+from hwil.language_eval import InstructionRollout, select_feasible_request
 from hwil.pixels import build_pixel_history, latest_pixel_frame
 from hwil.safety import SafetyConfig
+from hwil.split import episode_file
 from hwil.transforms import world_to_ego
 
 
@@ -80,25 +78,6 @@ class TracingInstructionSource:
 
     def metrics(self) -> Config:
         return self.inner.metrics()
-
-
-def select_feasible_request(
-    env: AbstractEnv,
-    preferred: int,
-    pools: Mapping[Instruction, Sequence[str]],
-    validator: InstructionValidator,
-    seed: int,
-) -> str:
-    """Mirror scripts/eval_language.py:choose_request without importing scripts."""
-    labels = tuple(Instruction)
-    ego, scene = instruction_scene(env)
-    rng = Random(seed)
-    for label in labels[preferred:] + labels[:preferred]:
-        text = sample_paraphrase(label, pools, rng)
-        decision = validator.assess(text, ego, scene)
-        if decision.accepted or decision.reason == Reason.INVALID_SCENE:
-            return text
-    raise ValueError("The held-out pool must have an accepted KEEP_LANE phrase")
 
 
 def analyze_waypoints(
@@ -160,6 +139,36 @@ def analyze_waypoints(
     }
 
 
+_EMPTY_WAYPOINT_METRICS: dict[str, None] = dict.fromkeys(
+    (
+        "wp_x10_m",
+        "wp_y1_m",
+        "wp_y3_m",
+        "wp_y4_m",
+        "wp_y10_m",
+        "v_wp0_mps",
+        "v_wp2_mps",
+        "v_wp9_mps",
+        "dv_horizon_mps",
+        "dv_internal_mps",
+        "lookahead_m",
+        "lookahead_seg",
+        "lookahead_x_m",
+        "lookahead_y_m",
+        "desired_speed_mps",
+        "speed_error_mps",
+        "raw_steering_rad",
+        "a0_mps2",
+        "worst_accel_mps2",
+        "max_abs_accel_mps2",
+        "worst_accel_idx",
+        "max_chord_speed_mps",
+        "max_abs_dy_m",
+        "min_dx_m",
+    )
+)
+
+
 @dataclass(frozen=True)
 class EpisodeDiagnostic:
     """Full step-by-step and summary diagnostic record for one closed-loop episode."""
@@ -170,6 +179,84 @@ class EpisodeDiagnostic:
     validator_summary: dict[str, Any]
     episode_metrics: dict[str, Any]
     steps: list[dict[str, Any]]
+
+
+def _build_step_row(
+    telemetry: StepTelemetry,
+    inp: PredictorInputRecord | None,
+    *,
+    training_seed: int,
+    env_seed: int,
+    mode: str,
+    followed_so_far: bool,
+    controller: PurePursuitController,
+    safety_config: SafetyConfig,
+) -> dict[str, Any]:
+    waypoint_metrics = (
+        analyze_waypoints(telemetry.waypoints, telemetry.pre_ego.speed, controller, safety_config)
+        if telemetry.waypoints is not None
+        else dict(_EMPTY_WAYPOINT_METRICS)
+    )
+    return {
+        "training_seed": training_seed,
+        "env_seed": env_seed,
+        "mode": mode,
+        "step": telemetry.step,
+        "pre_speed_mps": telemetry.pre_ego.speed,
+        "post_speed_mps": telemetry.post_ego.speed,
+        "pre_lane": telemetry.pre_ego.lane,
+        "post_lane": telemetry.post_ego.lane,
+        "pre_lane_offset_m": telemetry.pre_ego.lane_offset_m,
+        "post_lane_offset_m": telemetry.post_ego.lane_offset_m,
+        "pre_heading_rad": telemetry.pre_ego.heading_rad,
+        "post_heading_rad": telemetry.post_ego.heading_rad,
+        "in_response_window": inp.in_response_window if inp is not None else False,
+        "elapsed_before": inp.elapsed_before if inp is not None else None,
+        "predictor_input_decoded": inp.decoded_tokens if inp is not None else None,
+        "predictor_mask_sum": inp.mask_sum if inp is not None else None,
+        "predictor_ego_speed": inp.ego_speed_input if inp is not None else None,
+        "safety_reason": telemetry.safety_reason,
+        "safety_fallback": telemetry.safety_reason not in (None, "OK", "WARMUP"),
+        "cmd_accel_mps2": telemetry.command.acceleration,
+        "cmd_steering_rad": telemetry.command.steering,
+        "applied_accel_mps2": telemetry.recorded.acceleration,
+        "applied_steering_rad": telemetry.recorded.steering,
+        "lane_changed": telemetry.recorded.lane_changed,
+        "off_road": telemetry.recorded.off_road,
+        "crashed": telemetry.post_ego.crashed,
+        "terminated": telemetry.terminated,
+        "truncated": telemetry.truncated,
+        "followed_so_far": followed_so_far,
+        **waypoint_metrics,
+    }
+
+
+def _validator_summary(
+    rollout: InstructionRollout, validator: InstructionValidator
+) -> dict[str, Any]:
+    decision = rollout.decision
+    initial = rollout.initial
+    return {
+        "issue_step": rollout.issue_step,
+        "requested_text": rollout.request,
+        "accepted": decision.accepted if decision is not None else False,
+        "reason": decision.reason.value if decision is not None else None,
+        "parsed_instruction": (
+            decision.parsed_instruction.value
+            if decision is not None and decision.parsed_instruction is not None
+            else None
+        ),
+        "confidence": decision.confidence if decision is not None else None,
+        "initial_lane": initial.lane_index if initial is not None else None,
+        "initial_speed_mps": initial.speed_mps if initial is not None else None,
+        "input_instruction": (
+            rollout.input_instruction.value if rollout.input_instruction is not None else None
+        ),
+        "input_text": rollout.input_text,
+        "validator_rejection_counts": {
+            reason.value: int(count) for reason, count in validator.rejection_counts.items()
+        },
+    }
 
 
 def trace_language_episode(
@@ -229,76 +316,18 @@ def trace_language_episode(
     step_rows: list[dict[str, Any]] = []
 
     def on_step(telemetry: StepTelemetry) -> None:
-        inp = tracing_source.inputs_by_step.get(telemetry.step)
-        row: dict[str, Any] = {
-            "training_seed": training_seed,
-            "env_seed": env_seed,
-            "mode": mode,
-            "step": telemetry.step,
-            "pre_speed_mps": telemetry.pre_ego.speed,
-            "post_speed_mps": telemetry.post_ego.speed,
-            "pre_lane": telemetry.pre_ego.lane,
-            "post_lane": telemetry.post_ego.lane,
-            "pre_lane_offset_m": telemetry.pre_ego.lane_offset_m,
-            "post_lane_offset_m": telemetry.post_ego.lane_offset_m,
-            "pre_heading_rad": telemetry.pre_ego.heading_rad,
-            "post_heading_rad": telemetry.post_ego.heading_rad,
-            "in_response_window": inp.in_response_window if inp is not None else False,
-            "elapsed_before": inp.elapsed_before if inp is not None else None,
-            "predictor_input_decoded": inp.decoded_tokens if inp is not None else None,
-            "predictor_mask_sum": inp.mask_sum if inp is not None else None,
-            "predictor_ego_speed": inp.ego_speed_input if inp is not None else None,
-            "safety_reason": telemetry.safety_reason,
-            "safety_fallback": telemetry.safety_reason not in (None, "OK", "WARMUP"),
-            "cmd_accel_mps2": telemetry.command.acceleration,
-            "cmd_steering_rad": telemetry.command.steering,
-            "applied_accel_mps2": telemetry.recorded.acceleration,
-            "applied_steering_rad": telemetry.recorded.steering,
-            "lane_changed": telemetry.recorded.lane_changed,
-            "off_road": telemetry.recorded.off_road,
-            "crashed": telemetry.post_ego.crashed,
-            "terminated": telemetry.terminated,
-            "truncated": telemetry.truncated,
-            "followed_so_far": rollout.followed,
-        }
-        if telemetry.waypoints is not None:
-            row.update(
-                analyze_waypoints(
-                    telemetry.waypoints,
-                    telemetry.pre_ego.speed,
-                    controller,
-                    safety_config,
-                )
+        step_rows.append(
+            _build_step_row(
+                telemetry,
+                tracing_source.inputs_by_step.get(telemetry.step),
+                training_seed=training_seed,
+                env_seed=env_seed,
+                mode=mode,
+                followed_so_far=rollout.followed,
+                controller=controller,
+                safety_config=safety_config,
             )
-        else:
-            for key in (
-                "wp_x10_m",
-                "wp_y1_m",
-                "wp_y3_m",
-                "wp_y4_m",
-                "wp_y10_m",
-                "v_wp0_mps",
-                "v_wp2_mps",
-                "v_wp9_mps",
-                "dv_horizon_mps",
-                "dv_internal_mps",
-                "lookahead_m",
-                "lookahead_seg",
-                "lookahead_x_m",
-                "lookahead_y_m",
-                "desired_speed_mps",
-                "speed_error_mps",
-                "raw_steering_rad",
-                "a0_mps2",
-                "worst_accel_mps2",
-                "max_abs_accel_mps2",
-                "worst_accel_idx",
-                "max_chord_speed_mps",
-                "max_abs_dy_m",
-                "min_dx_m",
-            ):
-                row[key] = None
-        step_rows.append(row)
+        )
         if step_observer is not None:
             step_observer(telemetry)
 
@@ -310,34 +339,11 @@ def trace_language_episode(
         hook=hook,
         step_observer=on_step,
     )
-    decision = rollout.decision
-    initial = rollout.initial
-    validator_summary = {
-        "issue_step": rollout.issue_step,
-        "requested_text": rollout.request,
-        "accepted": decision.accepted if decision is not None else False,
-        "reason": decision.reason.value if decision is not None else None,
-        "parsed_instruction": (
-            decision.parsed_instruction.value
-            if decision is not None and decision.parsed_instruction is not None
-            else None
-        ),
-        "confidence": decision.confidence if decision is not None else None,
-        "initial_lane": initial.lane_index if initial is not None else None,
-        "initial_speed_mps": initial.speed_mps if initial is not None else None,
-        "input_instruction": (
-            rollout.input_instruction.value if rollout.input_instruction is not None else None
-        ),
-        "input_text": rollout.input_text,
-        "validator_rejection_counts": {
-            reason.value: int(count) for reason, count in validator.rejection_counts.items()
-        },
-    }
     return EpisodeDiagnostic(
         training_seed=training_seed,
         env_seed=env_seed,
         mode=mode,
-        validator_summary=validator_summary,
+        validator_summary=_validator_summary(rollout, validator),
         episode_metrics=metrics,
         steps=step_rows,
     )
@@ -506,7 +512,7 @@ def summarize_train_split_geometry(
 
     ep_data: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     for ep in np.unique(ep_ids):
-        with np.load(dataset_dir / f"episode_{int(ep):06d}.npz", allow_pickle=False) as f:
+        with np.load(episode_file(dataset_dir, int(ep)), allow_pickle=False) as f:
             ep_data[int(ep)] = (f["ego"].copy(), f["ego_lane_index"].copy())
 
     n = len(labels)
@@ -523,7 +529,7 @@ def summarize_train_split_geometry(
         pos0 = ego[t, :2]
         hdg0 = float(ego[t, 2])
         l0 = int(lanes[t])
-        anchor_speed[i] = float(ego[t, 3])
+        anchor_speed[i] = float(ego[t, EGO_SPEED_INDEX])
         anchor_hdg[i] = hdg0
         anchor_lane[i] = l0
         anchor_lat[i] = float(pos0[1]) - lane_width_m * l0

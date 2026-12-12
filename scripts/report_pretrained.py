@@ -58,6 +58,7 @@ def _consistent_provenance(records: list[tuple[Config, Path | str]]) -> Config:
 
 
 def vision_summary(runs: Path, settings: Config) -> tuple[list[Config], Config]:
+    """Aggregate frozen-vision seed metrics and evaluate the test-ADE competitiveness gate."""
     rows = []
     measurements = []
     for seed in settings["training_seeds"]:
@@ -119,6 +120,7 @@ def _with_fallback(summary: Config, episodes: list[Config]) -> Config:
 def language_summary(
     open_run: Path, closed_run: Path, settings: Config
 ) -> tuple[list[Config], Config]:
+    """Aggregate frozen-text open/closed-loop runs and evaluate the maneuver McNemar gate."""
     open_config_path = open_run / "config.yaml"
     closed_config_path = closed_run / "config.yaml"
     training_path = open_run / "training.json"

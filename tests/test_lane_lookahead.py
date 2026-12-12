@@ -181,7 +181,7 @@ def test_aggregate_pairs_all_classes_and_enforces_matching_cases_and_provenance(
 
     rows = aggregate(tmp_path, ("default", "gain09"), seeds)
     pooled = {(row["arm"], row["group"]): row for row in rows if row["training_seed"] == "pooled"}
-    assert set(group for _, group in pooled) == set(GROUPS)
+    assert {group for _, group in pooled} == set(GROUPS)
     assert pooled["gain09", "LANE_LEFT"]["candidate_only"] == 3
     assert pooled["gain09", "LANE_LEFT"]["default_only"] == 0
     assert pooled["gain09", "SPEED_UP"]["collisions"] == 1

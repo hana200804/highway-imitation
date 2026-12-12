@@ -106,6 +106,7 @@ def run_arm(
     ablation: Config,
     target_multiplier: float,
 ) -> None:
+    """Fine-tune one ablation arm from ``initial`` and save its checkpoint and provenance."""
     started = perf_counter()
     model, checkpoint = load_checkpoint(initial)
     config = checkpoint["run_config"]

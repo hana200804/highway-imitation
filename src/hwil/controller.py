@@ -128,7 +128,7 @@ class ControllerConfig:
 
 
 def load_controller_config(path: str | Path) -> Config:
-    """Load controller/safety settings, resolving ``extends`` if present."""
+    """Load controller and safety settings with at most one inheritance step."""
     path = Path(path)
     overrides = load_config(path)
     extends = overrides.pop("extends", None)
