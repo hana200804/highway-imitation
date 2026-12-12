@@ -4,17 +4,19 @@ import argparse
 import csv
 import json
 import platform
+from collections.abc import Sequence
 from pathlib import Path
 from time import perf_counter_ns, time
+from typing import Any
 
 import numpy as np
 import torch
 from torch.utils.data import DataLoader, default_collate
 
 from hwil.config import Config, resolve_data_root
-from hwil.dataset import WindowDataset, compute_file_sha256, load_episode_npz, parse_episode_int_id
+from hwil.dataset import WindowDataset, compute_file_sha256, load_episode_npz
 from hwil.export import Predictor
-from hwil.split import load_split
+from hwil.split import episode_file, load_split
 from hwil.train import evaluate_policy
 
 DEFAULT_REPORT = Path(__file__).resolve().parents[1] / "results" / "latency_v1.md"
@@ -22,6 +24,7 @@ PERCENTILES = (50, 95, 99)
 
 
 def cpu_name() -> str:
+    """Return a human-readable CPU model string for latency reports."""
     cpuinfo = Path("/proc/cpuinfo")
     if cpuinfo.is_file():
         for line in cpuinfo.read_text(encoding="utf-8").splitlines():
@@ -34,6 +37,7 @@ def cpu_name() -> str:
 def load_test_data(
     predictor: Predictor, root: Path
 ) -> tuple[dict[str, np.ndarray], DataLoader, Config]:
+    """Find the first safety-accepted test history and build the full test DataLoader."""
     directory = root / "datasets" / predictor.manifest["data_version"]
     split_path = directory / "splits" / "split.json"
     if compute_file_sha256(split_path) != predictor.manifest["split_file_sha256"]:
@@ -48,7 +52,7 @@ def load_test_data(
         normalizer=predictor.normalizer,
     )
 
-    def collate(samples):
+    def collate(samples: Sequence[dict[str, Any]]) -> dict[str, Any]:
         batch = default_collate(samples)
         if predictor.tokenizer is not None:
             shape = (len(samples), predictor.tokenizer.max_length)
@@ -59,12 +63,8 @@ def load_test_data(
     # Keep the timed policy path fixed and include the controller on an accepted trajectory.
     skipped = 0
     for episode_id in test_ids:
-        stem = (
-            episode_id
-            if isinstance(episode_id, str)
-            else f"episode_{parse_episode_int_id(episode_id):06d}"
-        )
-        episode = load_episode_npz(directory / f"{stem}.npz")
+        episode_path = episode_file(directory, episode_id)
+        episode = load_episode_npz(episode_path)
         k = predictor.history_frames
         for end in range(k, len(episode["t"]) - predictor.prediction_steps + 1):
             history = {
@@ -73,7 +73,7 @@ def load_test_data(
             }
             if predictor.predict(history, now=float(history["t"][-1])).accepted:
                 replay = {
-                    "replay_episode": stem,
+                    "replay_episode": episode_path.stem,
                     "replay_last_frame": end - 1,
                     "skipped_histories": skipped,
                 }
@@ -95,6 +95,7 @@ def measure(
     *,
     return_command: bool,
 ) -> dict[str, float]:
+    """Time eager forward passes and end-to-end ``predict()`` calls, returning p50/p95/p99."""
     batch, _, _ = predictor.prepare_batch(history, now=history["t"][-1])
     samples = {"forward_ms": [], "predict_ms": [], "observation_age_ms": []}
     with torch.inference_mode():
@@ -127,6 +128,7 @@ def measure(
 
 
 def write_reports(rows: list[Config], report: Path) -> None:
+    """Write the CSV latency measurements and Vietnamese Markdown summary table."""
     report.parent.mkdir(parents=True, exist_ok=True)
     with report.with_suffix(".csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")

@@ -1,6 +1,5 @@
 """Windowed imitation-learning dataset, feature normalizer, and DataLoader builders."""
 
-import hashlib
 import json
 import math
 from collections.abc import Mapping, Sequence
@@ -13,7 +12,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from hwil.config import Config, resolve_data_root
+from hwil.config import Config, compute_file_sha256, resolve_data_root
 from hwil.data import load_data_config
 from hwil.language_dataset import LanguageWindowDataset, load_language_artifacts
 from hwil.pixels import PIXEL_POLICY_TYPES, PIXEL_SPEED_POLICY, build_pixel_history
@@ -40,11 +39,6 @@ EXPERT_FUTURE_FIELDS = frozenset({"expert_future", "expert_future_valid"})
 def load_dataset_config(path: str | Path) -> Config:
     """Resolve the dataset YAML config."""
     return load_data_config(path)
-
-
-def compute_file_sha256(path: str | Path) -> str:
-    """Return the hex SHA-256 digest of ``path``."""
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def load_dataset_metadata(dataset_dir: str | Path) -> Config:

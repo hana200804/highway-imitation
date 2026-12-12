@@ -10,14 +10,15 @@ from zipfile import ZIP_STORED, ZipFile
 
 import numpy as np
 
-from hwil.config import load_config, resolve_data_root
+from hwil.config import compute_file_sha256, load_config, resolve_data_root
 from hwil.dataset import load_episode_npz
-from hwil.pretrained import FrozenSiglip, cache_path, cache_source, file_sha256
+from hwil.pretrained import FrozenSiglip, cache_path, cache_source
 from hwil.split import SPLIT_NAMES, episode_file, load_split, parse_episode_int_id
 from hwil.train import load_training_config
 
 
 def text_cache(encoder: FrozenSiglip, dataset_dir: Path, source: dict, output: Path) -> None:
+    """Encode all unique train and held-out instruction phrases into a single NPZ cache."""
     annotation = load_config(dataset_dir / "language" / "config.yaml")["config"]
     pools = annotation["paraphrases"]
     phrases = sorted(
@@ -32,6 +33,7 @@ def text_cache(encoder: FrozenSiglip, dataset_dir: Path, source: dict, output: P
 def vision_cache(
     encoder: FrozenSiglip, dataset_dir: Path, source: dict, output: Path, batch_size: int
 ) -> None:
+    """Encode every split episode's grayscale frames into an uncompressed per-episode archive."""
     split = load_split(dataset_dir / "splits" / "split.json", dataset_dir=dataset_dir)
     episodes = list(chain.from_iterable(split[name] for name in SPLIT_NAMES))
     with ZipFile(output, "w", compression=ZIP_STORED) as archive:
@@ -70,7 +72,7 @@ def main() -> None:
         with np.load(path, allow_pickle=False) as archive:
             if json.loads(str(archive["source"])) != source:
                 raise ValueError(f"An incompatible cache already exists: {path}")
-        print(json.dumps({**source, "embedding_sha256": file_sha256(path), "reused": True}))
+        print(json.dumps({**source, "embedding_sha256": compute_file_sha256(path), "reused": True}))
         return
     started = perf_counter()
     encoder = FrozenSiglip(config["pretrained"], args.device)
@@ -86,7 +88,7 @@ def main() -> None:
         json.dumps(
             {
                 **source,
-                "embedding_sha256": file_sha256(path),
+                "embedding_sha256": compute_file_sha256(path),
                 "wall_seconds": perf_counter() - started,
                 "reused": False,
             }

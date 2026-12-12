@@ -10,6 +10,7 @@ from hwil.language import Instruction
 
 
 def read_cases(directory: Path, training_seed: int, env_seeds: range) -> dict[int, dict]:
+    """Load and validate paired ``episodes.csv`` rows keyed by environment seed."""
     with (directory / "episodes.csv").open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream))
     cases = {int(row["seed"]): row for row in rows}
@@ -26,6 +27,7 @@ def read_cases(directory: Path, training_seed: int, env_seeds: range) -> dict[in
 
 
 def paired_summary(control: list[dict], candidate: list[dict], arms: tuple[str, str]) -> list[dict]:
+    """Compare paired control and candidate rollouts per instruction group with exact McNemar."""
     outcomes = []
     groups = {
         "all": None,

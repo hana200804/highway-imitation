@@ -13,6 +13,7 @@ import numpy as np
 
 from hwil.config import Config, load_inherited_config, resolve_data_root, save_run_config
 from hwil.dataset import (
+    EGO_SPEED_INDEX,
     compute_file_sha256,
     load_dataset_config,
     load_episode_npz,
@@ -48,7 +49,7 @@ def label_split(
         numeric_id = parse_episode_int_id(episode_id)
         episode = load_episode_npz(episode_file(dataset_dir, episode_id), load_pixels=False)
         lanes = episode["ego_lane_index"]
-        speeds = episode["ego"][:, 3]
+        speeds = episode["ego"][:, EGO_SPEED_INDEX]
         indices, _, future = verified_window_indices(len(speeds), history_frames, prediction_steps)
         for t, last in zip(indices, future[:, -1], strict=True):
             window = LabelWindow(lanes[t : last + 1], speeds[t : last + 1])
@@ -77,6 +78,7 @@ def distribution_markdown(
     split_sha256: str,
     config_path: Path,
 ) -> str:
+    """Format the Vietnamese Markdown table of per-split instruction counts."""
     totals = [distributions[name].total() for name in SPLIT_NAMES]
     rows = []
     for instruction in Instruction:
@@ -118,6 +120,7 @@ def distribution_markdown(
 
 
 def label_dataset(config_path: Path, data_root: Path, report_path: Path | None = None) -> Config:
+    """Label all splits atomically, fit the train-only tokenizer, and write the summary report."""
     started = perf_counter()
     config = load_inherited_config(config_path)
     dataset_config = load_dataset_config(config_path.parent / config["dataset_config"])

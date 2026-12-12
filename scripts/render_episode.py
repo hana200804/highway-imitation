@@ -13,7 +13,7 @@ from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.vehicle.behavior import IDMVehicle
 
 from hwil.config import Config, resolve_data_root
-from hwil.data import install_idm_ego
+from hwil.dagger import clone_environment, expert_relabel
 from hwil.dataset import Normalizer
 from hwil.eval import StepTrace, evaluate_episode, load_eval_config
 from hwil.replay_plot import (
@@ -32,34 +32,19 @@ REPO_DIR = Path(__file__).resolve().parents[1]
 POLICIES = ("expert", "mlp", "transformer")
 DENSITIES = ("normal", "dense")
 
-try:
-    from hwil.dagger import expert_relabel as _dagger_expert_relabel
-except ModuleNotFoundError as error:
-    if error.name != "hwil.dagger":
-        raise
-    _dagger_expert_relabel = None
-
 
 def counterfactual_expert_waypoints(env: AbstractEnv, prediction_steps: int) -> np.ndarray:
     """Return world-frame (N, 2) expert future positions from the same state."""
-    if _dagger_expert_relabel is not None and not isinstance(env.vehicle, IDMVehicle):
-        return _dagger_expert_relabel(env, prediction_steps, optimize=False)[:, :2]
+    if not isinstance(env.vehicle, IDMVehicle):
+        return expert_relabel(env, prediction_steps, optimize=False)[:, :2]
 
-    # Adapt the Phase 6 expert relabel rollout for branches without hwil.dagger.
     if prediction_steps < 1:
         raise ValueError("prediction_steps must be positive")
     if env.vehicle.crashed:
         raise ValueError("Cannot query the expert after the live ego has crashed")
 
-    clone = deepcopy(env)
-    clone.render_mode = None
-    original = clone.vehicle
-    expert = original
-    if not isinstance(original, IDMVehicle):
-        expert = install_idm_ego(clone)
-        expert.impact = original.impact
-        expert.MIN_SPEED, expert.MAX_SPEED = original.MIN_SPEED, original.MAX_SPEED
-
+    clone = clone_environment(env)
+    expert = clone.vehicle
     future = np.empty((prediction_steps, 2), dtype=np.float32)
     for index in range(prediction_steps):
         clone.step(None)
@@ -191,6 +176,7 @@ def render_episode(
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI argument parser for episode GIF rendering."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--policy", required=True, choices=POLICIES, help="Policy to replay")
     parser.add_argument(
