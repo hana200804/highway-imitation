@@ -2,11 +2,11 @@
 
 [Tiếng Việt](README.vi.md) · [Portfolio summary](docs/portfolio.md) · [Experiment log](docs/EXPERIMENTS.md) · [Inference contract](docs/io-contract.md)
 
-A PyTorch project that learns driving trajectories from IDM/MOBIL demonstrations in `highway-env`. It compares Behavior Cloning with DAgger in closed loop and tests instruction conditioning with vehicle states and synthetic grayscale frames. The evaluation is scoped to simulation.
+A PyTorch project that learns highway-driving trajectories from IDM/MOBIL demonstrations in `highway-env`. It evaluates Behavior Cloning against DAgger in closed loop and tests instruction-conditioned driving from vehicle states and synthetic grayscale frames. Driving behavior is evaluated in simulation.
 
 ![Closed-loop replay of a Behavior Cloning Transformer rear-ending another vehicle](results/gifs/normal_100000_transformer_seed1.gif)
 
-In this replay, the Transformer rear-ends another vehicle at step 15 despite passing the waypoint filter, which checks ego kinematics alone. [Replay notes and other cases](results/gifs/README.md)
+At step 15, the Transformer rear-ends another vehicle after its predicted waypoints pass a filter that checks ego kinematics alone. [Replay notes and other cases](results/gifs/README.md)
 
 ## Pipeline
 
@@ -30,9 +30,9 @@ The policy updates at 5 Hz and predicts a two-second trajectory. The Phase 10 in
 
 | Evaluation | Result and caveat |
 | --- | --- |
-| Open-loop waypoint error | On the held-out v1 set, mean ADE was **0.1332 m** for the five-frame Transformer, **0.1739 m** for the one-frame MLP, and **0.2199 m** for constant velocity. The learned-model means cover three training seeds. Architecture and history both vary, and ADE measures prediction error on recorded inputs. [Open-loop results](results/open_loop_v1.md) |
-| DAgger in closed loop | By round 3, mean collision rates moved from **32.33% to 28.33%** in normal traffic and **68.33% to 78.67%** in dense traffic. The comparison pairs 100 environment seeds per density and training seed, with substantial variation across the three training seeds. [DAgger results](results/dagger_v1.md) |
-| EXP-24 instruction conditioning | On one checkpoint in normal traffic, **32/80** requested maneuvers completed with correct instructions, versus **19/80** with randomized instructions and **21/80** with empty instructions in paired four-second tests. Even with correct instructions, right changes and speed-ups had zero completions. A rule-based parser handles paraphrases. [EXP-24 results](results/language_pixels_v2.md) |
+| Open-loop waypoint error | On the held-out v1 set, average displacement error (ADE) was **0.1332 m** for the five-frame Transformer, **0.1739 m** for the one-frame MLP, and **0.2199 m** for constant velocity. The learned-model results are means across three training seeds. The comparison varies both architecture and history length, and measures prediction error on recorded inputs. [Open-loop results](results/open_loop_v1.md) |
+| DAgger in closed loop | From Behavior Cloning to DAgger round 3, mean collision rates fell from **32.33% to 28.33%** in normal traffic and rose from **68.33% to 78.67%** in dense traffic. The comparison pairs 100 environment seeds per density and training seed, with substantial variation across the three training seeds. [DAgger results](results/dagger_v1.md) |
+| EXP-24 instruction conditioning | In paired four-second tests in normal traffic, the checkpoint from training seed 0 completed **32/80** requested maneuvers with correct instructions, **19/80** with randomized instructions, and **21/80** with empty instructions. With correct instructions, right lane changes reached **0/20** and speed-ups **0/25**. A rule-based parser handles paraphrases. [EXP-24 results](results/language_pixels_v2.md) |
 
 ## Local quickstart
 
